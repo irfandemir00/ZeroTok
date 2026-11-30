@@ -1,0 +1,17 @@
+# Pixi environment
+.pixi/
+pixi.lock
+
+# Downloaded datasets / large tiktoken files
+data/
+
+# Build artifacts
+*.mojoc
+*.mojopkg
+build/
+
+# OS / Editor
+.DS_Store
+Thumbs.db
+.vscode/
+.idea/
