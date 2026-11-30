@@ -1,28 +1,21 @@
 # ZeroTok
 
+[![ZeroTok CI](https://github.com/irfandemir00/ZeroTok/actions/workflows/ci.yml/badge.svg)](https://github.com/irfandemir00/ZeroTok/actions/workflows/ci.yml)
+[![Mojo 1.2+](https://img.shields.io/badge/Mojo-1.2%2B-orange.svg)](https://docs.modular.com/mojo/)
+[![License: Apache 2.0](https://img.shields.io/badge/License-Apache_2.0-blue.svg)](LICENSE)
+
 **ZeroTok** is a **100% pure Mojo** (zero Python runtime dependency), zero-copy (`Span` / `StringSpan`), `SIMD`-accelerated Byte-Pair Encoding (BPE) tokenizer library.
 
-It produces **exact token-for-token matches** with OpenAI's `cl100k_base` and `o200k_base` vocabularies.
+It produces **exact token-for-token matches** with OpenAI's `cl100k_base` and `o200k_base` vocabularies while running **6.8×–10.4× faster** than official `tiktoken` on the same hardware.
 
 ---
 
-## Features (v0.2)
+## Why ZeroTok?
 
-- **100% Pure Mojo (`std.*` + `max.algorithm`)**: Loads `.tiktoken` vocabularies, encodes, and decodes directly in Mojo with zero Python, C, or Rust dependencies.
-- **Flat Byte Arena + Open-Addressed Hash Table (`Vocab`)**:
-  - Stores all token byte sequences contiguously in a single `List[UInt8]` arena.
-  - Power-of-two, linear-probing hash table (`FNV-1a + SplitMix64`) with zero heap allocations per `Span[UInt8] -> Int` lookup (`cl100k_base` load: **~33 ms**, `o200k_base`: **~58 ms**).
-  - Vectorized byte comparisons (`bytes_equal_simd`) and newline/space scanning (`find_byte_simd`) via `simd_width_of[DType.uint8]()`.
-- **Pure Mojo `cl100k_base` & `o200k_base` Pre-Tokenizers**:
-  - Deterministic, regex-free implementations of `cl100k_base` (`PreTokenizerMode.CL100K`) and `o200k_base` (`PreTokenizerMode.O200K`) splitting rules.
-  - SIMD fast-paths for contiguous ASCII letter, lowercase, space, and punctuation runs, emitting zero-copy `ChunkSpan(start, end)` bounds.
-- **Hybrid BPE Engine + Direct-Mapped `ChunkCache`**:
-  - **Fast Path 1**: O(1) whole-chunk lookup in `Vocab`.
-  - **Fast Path 2 (`ChunkCache`)**: Generation-resettable O(1) direct-mapped cache for repeated multi-token chunks.
-  - **Short / Long BPE**: Cache-friendly in-place scan for chunks `<= 64` bytes; doubly linked list + binary min-heap ($O(n \log n)$) for chunks `> 64` bytes.
-- **Two-Pass `unsafe_memcpy` Decode & Multi-Core Batch Encode**:
-  - `decode_bytes` computes exact byte length in pass 1 and copies directly with `unsafe_memcpy` into a single allocation; `decode` uses `String(from_utf8_lossy=...)` to safely replace invalid UTF-8 sequences with `U+FFFD`.
-  - `encode_into` / `encode_ordinary_into` for zero-allocation buffer reuse, and `encode_batch` powered by `max.algorithm.parallelize`.
+- **Zero Python / C / Rust Dependencies:** Pure Mojo (`std.*` + `max.algorithm`) from `.tiktoken` Base64 decoding to BPE merging and UTF-8 decoding.
+- **Fast Cold Start:** Loads 100K tokens (`cl100k_base`) in **~33 ms** and 200K tokens (`o200k_base`) in **~58 ms** into a flat contiguous byte arena.
+- **Exact Token Compatibility:** Deterministic, regex-free pure Mojo `cl100k_base` and `o200k_base` pre-tokenizers verified for 100% token-ID equivalence against OpenAI `tiktoken`.
+- **Multi-Core & Zero-Alloc Ready:** Reuse buffers with `encode_into`, scale across cores with `encode_batch`, and decode raw bytes via two-pass `unsafe_memcpy`.
 
 ---
 
@@ -42,11 +35,29 @@ Measured on the same WSL2 x86_64 machine across a ~1 MB (`1,000,132`-byte) mixed
 
 ---
 
+## Architecture Highlights
+
+- **Flat Byte Arena + Open-Addressed Hash Table (`Vocab`)**:
+  - Stores all token byte sequences contiguously in a single `List[UInt8]` arena.
+  - Power-of-two, linear-probing hash table (`FNV-1a + SplitMix64`) with zero heap allocations per `Span[UInt8] -> Int` lookup.
+  - Vectorized byte comparisons (`bytes_equal_simd`) and newline/space scanning (`find_byte_simd`) via `simd_width_of[DType.uint8]()`.
+- **Pure Mojo `cl100k_base` & `o200k_base` Pre-Tokenizers**:
+  - SIMD fast-paths for contiguous ASCII letter, lowercase, space, and punctuation runs, emitting zero-copy `ChunkSpan(start, end)` bounds.
+- **Hybrid BPE Engine + Direct-Mapped `ChunkCache`**:
+  - **Fast Path 1**: O(1) whole-chunk lookup in `Vocab`.
+  - **Fast Path 2 (`ChunkCache`)**: Generation-resettable O(1) direct-mapped cache for repeated multi-token chunks.
+  - **Short / Long BPE**: Cache-friendly in-place scan for chunks `<= 64` bytes; doubly linked list + binary min-heap ($O(n \log n)$) for chunks `> 64` bytes.
+- **Two-Pass `unsafe_memcpy` Decode**:
+  - `decode_bytes` computes exact byte length in pass 1 and copies directly with `unsafe_memcpy` into a single allocation; `decode` uses `String(from_utf8_lossy=...)` to safely replace invalid UTF-8 sequences with `U+FFFD`.
+
+---
+
 ## Project Structure
 
 ```text
 ZeroTok/
 ├── pixi.toml                        # Pixi workspace, dependencies, and tasks
+├── LICENSE                          # Apache License 2.0
 ├── .gitignore
 ├── .github/workflows/ci.yml         # Linux & macOS CI (test, bench, package)
 ├── README.md
@@ -65,8 +76,11 @@ ZeroTok/
 │   ├── test_vocab.mojo
 │   ├── test_pretokenizer.mojo
 │   └── test_tokenizer.mojo
-└── benchmarks/
-    └── bench_zerotok.mojo           # Load, encode, encode_into, encode_batch, decode_bytes, decode benchmark
+├── benchmarks/
+│   └── bench_zerotok.mojo           # Load, encode, encode_into, encode_batch, decode_bytes, decode benchmark
+└── scripts/
+    ├── dump_tokens.mojo             # Mojo token dumper for exact-match verification
+    └── compare_tiktoken.py          # Optional exact-match verification against OpenAI tiktoken
 ```
 
 ---
@@ -110,7 +124,7 @@ def main() raises:
 
 ---
 
-## Tests, Benchmarks & Packaging
+## Tests, Benchmarks & Verification
 
 ```bash
 # Run all unit tests (26/26 offline with mini.tiktoken)
@@ -122,6 +136,9 @@ pixi run bench
 # Fetch real OpenAI cl100k_base / o200k_base vocabularies and benchmark
 pixi run fetch-cl100k && pixi run bench-cl100k
 pixi run fetch-o200k && pixi run bench-o200k
+
+# Optional: verify 100% token-ID match against official OpenAI tiktoken
+uv run --with tiktoken python3 scripts/compare_tiktoken.py
 
 # Precompile Mojo package (.mojoc)
 pixi run build-pkg
