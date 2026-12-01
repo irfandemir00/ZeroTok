@@ -3,6 +3,11 @@
 from std.collections import List
 from std.testing import assert_equal, assert_false, assert_raises, assert_true, TestSuite
 
+from zerotok.bpe import (
+    BpeScratch,
+    bpe_encode_explicit_long_heap,
+    bpe_encode_explicit_short,
+)
 from zerotok.vocab import Vocab, bytes_equal_simd, load_tiktoken_bytes, load_tiktoken_file
 
 
@@ -67,6 +72,45 @@ def test_load_crlf_and_errors() raises:
 
     with assert_raises():
         _ = load_tiktoken_bytes(String("YQ== 0\nYg== 0\n").as_bytes())  # Duplicate ID
+
+
+def test_explicit_merge_table_and_bpe() raises:
+    var v = Vocab(initial_capacity=16)
+    v.insert(String("a").as_bytes(), 10)
+    v.insert(String("b").as_bytes(), 11)
+    v.insert(String("c").as_bytes(), 12)
+    v.insert(String("ab").as_bytes(), 999)  # High ID, low merge rank (1)
+    v.insert(String("bc").as_bytes(), 100)  # Lower ID, higher merge rank (5)
+    v.insert(String("abc").as_bytes(), 500)
+
+    v.reserve_merges(8)
+    v.add_merge(10, 11, 999, 1)  # "ab" merges FIRST despite ID 999 > 100
+    v.add_merge(11, 12, 100, 5)
+    v.add_merge(999, 12, 500, 2)
+
+    assert_true(v.has_explicit_merges)
+    var m = v.lookup_merge(10, 11)
+    assert_equal(m[0], 1)
+    assert_equal(m[1], 999)
+    var miss = v.lookup_merge(12, 10)
+    assert_equal(miss[0], -1)
+
+    var scratch = BpeScratch()
+    var out_short = List[Int]()
+    var out_heap = List[Int]()
+    var sample = String("abcabcbc")
+    bpe_encode_explicit_short(v, sample.as_bytes(), out_short, scratch)
+    bpe_encode_explicit_long_heap(v, sample.as_bytes(), out_heap, scratch)
+
+    # "abc" -> 500, "ab" -> 999, "c" -> 12, "bc" -> 100  => [500, 999, 12, 100]?
+    # Wait: in "abcbc", "ab" (rank 1) -> [999, c, b, c]; then "bc" (rank 5) -> [999, c, 100] -> wait: "999"+"c" (rank 2) -> [500, 100]!
+    assert_equal(len(out_short), 3)
+    assert_equal(out_short[0], 500)
+    assert_equal(out_short[1], 500)
+    assert_equal(out_short[2], 100)
+    assert_equal(len(out_heap), len(out_short))
+    for i in range(len(out_short)):
+        assert_equal(out_heap[i], out_short[i])
 
 
 def main() raises:

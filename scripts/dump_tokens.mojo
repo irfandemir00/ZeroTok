@@ -24,7 +24,7 @@ def main() raises:
     samples.append("hello world")
     samples.append("HelloWorld camelCase HTTPServer")
     samples.append("I'm don't we're they've I'll he'd DON'T")
-    samples.append("1234567 2026-11-30 v0.2.0")
+    samples.append("1234567 2026-11-30 v0.4.0")
     samples.append("https://example.com/api/v1?x=1&y=2")
     samples.append("foo   bar\n  baz\r\n\r\nqux   ")
     samples.append("Café résumé! Über, naïve, Straße.")

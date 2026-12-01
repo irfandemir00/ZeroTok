@@ -145,5 +145,39 @@ def test_o200k_punct_slash_digits_and_unicode() raises:
     assert_equal(c_uni[5], " naïve")
 
 
+def test_gpt2_and_qwen2_and_llama3() raises:
+    # GPT2: lowercase contractions only, unlimited digits, no newline attachment on punct
+    var g1 = _collect_chunks("I'm DON'T 123456!\n\n  foo", PreTokenizerMode.GPT2)
+    assert_equal(len(g1), 9)
+    assert_equal(g1[0], "I")
+    assert_equal(g1[1], "'m")
+    assert_equal(g1[2], " DON")
+    assert_equal(g1[3], "'")
+    assert_equal(g1[4], "T")
+    assert_equal(g1[5], " 123456")
+    assert_equal(g1[6], "!")
+    assert_equal(g1[7], "\n\n ")
+    assert_equal(g1[8], " foo")
+
+    # QWEN2: 1-digit chunks
+    var q1 = _collect_chunks("abc 1234", PreTokenizerMode.QWEN2)
+    assert_equal(len(q1), 6)
+    assert_equal(q1[0], "abc")
+    assert_equal(q1[1], " ")
+    assert_equal(q1[2], "1")
+    assert_equal(q1[3], "2")
+    assert_equal(q1[4], "3")
+    assert_equal(q1[5], "4")
+
+    # LLAMA3 aliases CL100K
+    var l1 = _collect_chunks("I'm 12345", PreTokenizerMode.LLAMA3)
+    assert_equal(len(l1), 5)
+    assert_equal(l1[0], "I")
+    assert_equal(l1[1], "'m")
+    assert_equal(l1[2], " ")
+    assert_equal(l1[3], "123")
+    assert_equal(l1[4], "45")
+
+
 def main() raises:
     TestSuite.discover_tests[__functions_in_module()]().run()

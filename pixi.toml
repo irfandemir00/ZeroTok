@@ -1,6 +1,6 @@
 [workspace]
 name = "zerotok"
-version = "0.2.0"
+version = "0.4.0"
 description = "Zero-copy, pure Mojo high-performance BPE tokenizer"
 channels = ["https://conda.modular.com/max", "conda-forge"]
 platforms = ["linux-64", "linux-aarch64", "osx-arm64"]
@@ -8,16 +8,23 @@ platforms = ["linux-64", "linux-aarch64", "osx-arm64"]
 [dependencies]
 mojo = ">=1.0"
 max = "*"
+c-compiler = "*"
 
 [tasks]
 test-base64 = "mojo run -I src tests/test_base64.mojo"
 test-vocab = "mojo run -I src tests/test_vocab.mojo"
 test-pretokenizer = "mojo run -I src tests/test_pretokenizer.mojo"
 test-tokenizer = "mojo run -I src tests/test_tokenizer.mojo"
-test = { depends-on = ["test-base64", "test-vocab", "test-pretokenizer", "test-tokenizer"] }
+test-streaming = "mojo run -I src tests/test_streaming.mojo"
+test-hf-json = "mojo run -I src tests/test_hf_json.mojo"
+test = { depends-on = ["test-base64", "test-vocab", "test-pretokenizer", "test-tokenizer", "test-streaming", "test-hf-json"] }
+build-py = "mojo build -O3 --emit shared-lib -I src src/zerotok_py.mojo -o python/zerotok/_zerotok.so"
+test-py = { cmd = "PYTHONPATH=python python3 -m unittest discover -s tests -p 'test_python_*.py' -v", depends-on = ["build-py"] }
 bench = "mojo run -I src benchmarks/bench_zerotok.mojo"
 bench-cl100k = "mojo run -I src benchmarks/bench_zerotok.mojo data/cl100k_base.tiktoken cl100k"
 bench-o200k = "mojo run -I src benchmarks/bench_zerotok.mojo data/o200k_base.tiktoken o200k"
+bench-real = "mojo run -I src benchmarks/bench_zerotok.mojo data/cl100k_base.tiktoken cl100k real"
+bench-real-o200k = "mojo run -I src benchmarks/bench_zerotok.mojo data/o200k_base.tiktoken o200k real"
 fetch-cl100k = "mkdir -p data && curl -fsSL https://openaipublic.blob.core.windows.net/encodings/cl100k_base.tiktoken -o data/cl100k_base.tiktoken"
 fetch-o200k = "mkdir -p data && curl -fsSL https://openaipublic.blob.core.windows.net/encodings/o200k_base.tiktoken -o data/o200k_base.tiktoken"
 build-pkg = "mojo precompile src/zerotok -o zerotok.mojoc"

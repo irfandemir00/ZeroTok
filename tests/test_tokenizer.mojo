@@ -5,7 +5,7 @@ from std.testing import assert_equal, assert_raises, assert_true, TestSuite
 
 from zerotok.bpe import BpeScratch, bpe_encode_long_heap, bpe_encode_short
 from zerotok.pretokenizer import PreTokenizerMode
-from zerotok.tokenizer import Tokenizer
+from zerotok.tokenizer import EncodeContext, Tokenizer
 from zerotok.vocab import Vocab
 
 
@@ -199,6 +199,76 @@ def test_o200k_mode_and_specials() raises:
             found_eos = True
     assert_true(found_eos)
     assert_equal(tok.decode(ids[:]), "helloWorld<|endoftext|>ZeroTok")
+
+
+def test_encode_context_count_offsets_and_decode_batch() raises:
+    var tok = Tokenizer.from_tiktoken_file("tests/fixtures/mini.tiktoken")
+    tok.add_cl100k_special_tokens()
+    var ctx = EncodeContext()
+
+    var sample = String("hello world<|endoftext|> Café 🚀")
+    var expected = tok.encode(sample, allow_special=True)
+
+    # EncodeContext reuse across multiple calls
+    var reused = List[Int]()
+    tok.encode_into(sample, reused, ctx, allow_special=True)
+    assert_equal(len(reused), len(expected))
+    for i in range(len(expected)):
+        assert_equal(reused[i], expected[i])
+
+    # count_tokens matches len(encode) with and without special tokens
+    assert_equal(tok.count_tokens(sample, allow_special=True), len(expected))
+    assert_equal(tok.count_tokens(sample, ctx, allow_special=True), len(expected))
+    var ord_ids = tok.encode_ordinary(sample)
+    assert_equal(tok.count_tokens_ordinary(sample), len(ord_ids))
+    assert_equal(tok.count_tokens_ordinary(sample, ctx), len(ord_ids))
+    with assert_raises(contains="Disallowed special token"):
+        _ = tok.count_tokens(sample, allow_special=False)
+
+    # encode_with_offsets reconstructs exact byte slices
+    var offs = tok.encode_with_offsets(sample, ctx, allow_special=True)
+    assert_equal(len(offs), len(expected))
+    var sample_bytes = sample.as_bytes()
+    assert_equal(offs[0].start, 0)
+    assert_equal(offs[len(offs) - 1].end, len(sample_bytes))
+    for i in range(len(offs)):
+        assert_equal(offs[i].id, expected[i])
+        if i > 0:
+            assert_equal(offs[i].start, offs[i - 1].end)
+        var single = List[Int]()
+        single.append(offs[i].id)
+        var tok_raw = tok.decode_bytes(single[:])
+        assert_equal(len(tok_raw), offs[i].end - offs[i].start)
+        for j in range(len(tok_raw)):
+            assert_equal(tok_raw[j], sample_bytes[offs[i].start + j])
+
+    # decode_batch round-trips parallel encode_batch
+    var texts = List[String]()
+    texts.append("hello world")
+    texts.append("Café ZeroTok 🚀<|endoftext|>")
+    texts.append("")
+    var batches = tok.encode_batch(texts[:], allow_special=True)
+    var decoded = tok.decode_batch(batches[:])
+    assert_equal(len(decoded), len(texts))
+    for i in range(len(texts)):
+        assert_equal(decoded[i], texts[i])
+
+
+def test_gpt2_and_llama3_special_tokens() raises:
+    var tok_g = Tokenizer.from_tiktoken_file(
+        "tests/fixtures/mini.tiktoken", PreTokenizerMode.GPT2
+    )
+    tok_g.add_gpt2_special_tokens()
+    var g_ids = tok_g.encode("hello<|endoftext|>", allow_special=True)
+    assert_equal(g_ids[1], 50256)
+
+    var tok_l = Tokenizer.from_tiktoken_file(
+        "tests/fixtures/mini.tiktoken", PreTokenizerMode.LLAMA3
+    )
+    tok_l.add_llama3_special_tokens()
+    var l_ids = tok_l.encode("<|begin_of_text|>hello<|eot_id|>", allow_special=True)
+    assert_equal(l_ids[0], 128000)
+    assert_equal(l_ids[2], 128009)
 
 
 def main() raises:

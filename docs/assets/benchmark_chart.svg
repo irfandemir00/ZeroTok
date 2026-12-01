@@ -1,0 +1,117 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 920 455" width="920" height="455" role="img" aria-label="ZeroTok v0.4 vs OpenAI tiktoken Real-World Benchmark Chart">
+  <defs>
+    <linearGradient id="bgChart" x1="0" y1="0" x2="1" y2="1">
+      <stop offset="0%" stop-color="#0d1117"/>
+      <stop offset="100%" stop-color="#161b22"/>
+    </linearGradient>
+    <linearGradient id="barMojo" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#ff6b35"/>
+      <stop offset="100%" stop-color="#f7931e"/>
+    </linearGradient>
+    <linearGradient id="barPy" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#2f81f7"/>
+      <stop offset="100%" stop-color="#58a6ff"/>
+    </linearGradient>
+    <linearGradient id="barTik" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#484f58"/>
+      <stop offset="100%" stop-color="#6e7681"/>
+    </linearGradient>
+  </defs>
+
+  <rect width="920" height="455" rx="14" fill="url(#bgChart)" stroke="#30363d" stroke-width="1.5"/>
+
+  <text x="28" y="34" fill="#f0f6fc" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="16" font-weight="700">ZeroTok v0.4 vs OpenAI tiktoken — Non-Repeating 1 MB Multi-Domain Corpus</text>
+  <text x="28" y="54" fill="#8b949e" font-family="ui-sans-serif, system-ui, -apple-system, Segoe UI, sans-serif" font-size="12">Measured on WSL2 x86_64 · 1,000,053 bytes (code, prose, JSON, UTF-8, emojis) · 100% token-ID match verified</text>
+
+  <!-- Legend -->
+  <rect x="28" y="68" width="14" height="10" rx="2" fill="url(#barMojo)"/>
+  <text x="48" y="77" fill="#f0f6fc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11.5" font-weight="600">ZeroTok Pure Mojo</text>
+
+  <rect x="195" y="68" width="14" height="10" rx="2" fill="url(#barPy)"/>
+  <text x="215" y="77" fill="#f0f6fc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11.5" font-weight="600">ZeroTok Python (.so)</text>
+
+  <rect x="375" y="68" width="14" height="10" rx="2" fill="url(#barTik)"/>
+  <text x="395" y="77" fill="#c9d1d9" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11.5">OpenAI tiktoken (Rust/Python)</text>
+
+  <!-- Left Column: cl100k_base -->
+  <text x="28" y="108" fill="#58a6ff" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">cl100k_base (100K vocab · 302,653 tokens)</text>
+
+  <!-- cl100k encode_ordinary (max scale 500 MB/s = 230px => 0.46 px per MB/s) -->
+  <text x="28" y="132" fill="#c9d1d9" font-family="ui-monospace, monospace" font-size="11">encode_ordinary</text>
+  <rect x="180" y="120" width="29" height="9" rx="2" fill="url(#barMojo)"/>
+  <text x="214" y="128" fill="#ffa657" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700">62.6 MB/s (5.8x)</text>
+  <rect x="180" y="132" width="22" height="9" rx="2" fill="url(#barPy)"/>
+  <text x="207" y="140" fill="#79c0ff" font-family="ui-monospace, monospace" font-size="10.5">47.5 MB/s (4.4x)</text>
+  <rect x="180" y="144" width="5" height="9" rx="2" fill="url(#barTik)"/>
+  <text x="190" y="152" fill="#8b949e" font-family="ui-monospace, monospace" font-size="10.5">10.7 MB/s</text>
+
+  <!-- cl100k count_tokens -->
+  <text x="28" y="182" fill="#c9d1d9" font-family="ui-monospace, monospace" font-size="11">count_tokens</text>
+  <rect x="180" y="170" width="33" height="9" rx="2" fill="url(#barMojo)"/>
+  <text x="218" y="178" fill="#ffa657" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700">71.4 MB/s</text>
+  <rect x="180" y="182" width="37" height="9" rx="2" fill="url(#barPy)"/>
+  <text x="222" y="190" fill="#79c0ff" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700">79.3 MB/s (7.4x vs tiktoken)</text>
+
+  <!-- cl100k encode_batch (16 docs) -->
+  <text x="28" y="226" fill="#c9d1d9" font-family="ui-monospace, monospace" font-size="11">encode_batch (16)</text>
+  <rect x="180" y="214" width="125" height="9" rx="2" fill="url(#barMojo)"/>
+  <text x="310" y="222" fill="#ffa657" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700">271.1 MB/s (8.7x)</text>
+  <rect x="180" y="226" width="41" height="9" rx="2" fill="url(#barPy)"/>
+  <text x="226" y="234" fill="#79c0ff" font-family="ui-monospace, monospace" font-size="10.5">88.3 MB/s (2.8x)</text>
+  <rect x="180" y="238" width="14" height="9" rx="2" fill="url(#barTik)"/>
+  <text x="199" y="246" fill="#8b949e" font-family="ui-monospace, monospace" font-size="10.5">31.3 MB/s</text>
+
+  <!-- cl100k decode -->
+  <text x="28" y="278" fill="#c9d1d9" font-family="ui-monospace, monospace" font-size="11">decode</text>
+  <rect x="180" y="266" width="221" height="9" rx="2" fill="url(#barMojo)"/>
+  <text x="406" y="274" fill="#ffa657" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700">480.2 MB/s (4.9x)</text>
+  <rect x="180" y="278" width="45" height="9" rx="2" fill="url(#barTik)"/>
+  <text x="230" y="286" fill="#8b949e" font-family="ui-monospace, monospace" font-size="10.5">97.6 MB/s</text>
+
+  <!-- Divider -->
+  <line x1="28" y1="305" x2="892" y2="305" stroke="#21262d" stroke-width="1"/>
+
+  <!-- o200k_base (two-column layout below divider? Let's place side-by-side? No, 480.2 MB/s reaches x=406, so second section below or x=475? Let's put o200k cleanly below OR adjust scale!) -->
+  <text x="28" y="326" fill="#3fb950" font-family="ui-sans-serif, system-ui, sans-serif" font-size="13" font-weight="700">o200k_base (200K vocab · 297,624 tokens)</text>
+
+  <!-- o200k Left: encode_ordinary & count_tokens -->
+  <text x="28" y="352" fill="#c9d1d9" font-family="ui-monospace, monospace" font-size="11">encode_ordinary</text>
+  <rect x="160" y="340" width="26" height="9" rx="2" fill="url(#barMojo)"/>
+  <text x="191" y="348" fill="#ffa657" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700">55.8 MB/s (3.5x)</text>
+  <rect x="160" y="352" width="19" height="9" rx="2" fill="url(#barPy)"/>
+  <text x="184" y="360" fill="#79c0ff" font-family="ui-monospace, monospace" font-size="10.5">41.0 MB/s (2.6x)</text>
+  <rect x="160" y="364" width="7" height="9" rx="2" fill="url(#barTik)"/>
+  <text x="172" y="372" fill="#8b949e" font-family="ui-monospace, monospace" font-size="10.5">15.8 MB/s</text>
+
+  <text x="28" y="404" fill="#c9d1d9" font-family="ui-monospace, monospace" font-size="11">count_tokens</text>
+  <rect x="160" y="392" width="27" height="9" rx="2" fill="url(#barMojo)"/>
+  <text x="192" y="400" fill="#ffa657" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700">58.7 MB/s</text>
+  <rect x="160" y="404" width="30" height="9" rx="2" fill="url(#barPy)"/>
+  <text x="195" y="412" fill="#79c0ff" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700">64.9 MB/s (4.1x vs tiktoken)</text>
+
+  <!-- o200k Right: encode_batch & decode -->
+  <text x="470" y="352" fill="#c9d1d9" font-family="ui-monospace, monospace" font-size="11">encode_batch (16)</text>
+  <rect x="605" y="340" width="109" height="9" rx="2" fill="url(#barMojo)"/>
+  <text x="719" y="348" fill="#ffa657" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700">237.8 MB/s (4.9x)</text>
+  <rect x="605" y="352" width="37" height="9" rx="2" fill="url(#barPy)"/>
+  <text x="647" y="360" fill="#79c0ff" font-family="ui-monospace, monospace" font-size="10.5">80.1 MB/s (1.7x)</text>
+  <rect x="605" y="364" width="22" height="9" rx="2" fill="url(#barTik)"/>
+  <text x="632" y="372" fill="#8b949e" font-family="ui-monospace, monospace" font-size="10.5">48.1 MB/s</text>
+
+  <text x="470" y="404" fill="#c9d1d9" font-family="ui-monospace, monospace" font-size="11">decode</text>
+  <rect x="605" y="392" width="180" height="9" rx="2" fill="url(#barMojo)"/>
+  <text x="790" y="400" fill="#ffa657" font-family="ui-monospace, monospace" font-size="10.5" font-weight="700">451.3 MB/s (3.3x)</text>
+  <rect x="605" y="404" width="55" height="9" rx="2" fill="url(#barTik)"/>
+  <text x="665" y="412" fill="#8b949e" font-family="ui-monospace, monospace" font-size="10.5">137.7 MB/s</text>
+
+  <!-- Cold Start Callout Card -->
+  <rect x="560" y="114" width="332" height="170" rx="10" fill="#0d1117" stroke="#30363d" stroke-width="1"/>
+  <text x="580" y="138" fill="#f0f6fc" font-family="ui-sans-serif, system-ui, sans-serif" font-size="12.5" font-weight="700">Cold Start &amp; Zero-Alloc Highlights</text>
+  <text x="580" y="164" fill="#ffa657" font-family="ui-monospace, monospace" font-size="11.5">cl100k load:  41.7 ms  (tiktoken: 3200.6 ms)</text>
+  <text x="580" y="186" fill="#ffa657" font-family="ui-monospace, monospace" font-size="11.5">o200k load:  170.9 ms  (tiktoken: 3122.0 ms)</text>
+  <text x="580" y="212" fill="#7ee787" font-family="ui-monospace, monospace" font-size="11.5">decode_bytes (cl100k): 614.1 MB/s</text>
+  <text x="580" y="234" fill="#7ee787" font-family="ui-monospace, monospace" font-size="11.5">decode_bytes (o200k):  559.6 MB/s</text>
+  <text x="580" y="262" fill="#8b949e" font-family="ui-sans-serif, system-ui, sans-serif" font-size="11">Reproduce: pixi run python3 benchmarks/bench_compare.py</text>
+
+  <text x="28" y="440" fill="#6e7681" font-family="ui-sans-serif, system-ui, sans-serif" font-size="10.5">ZeroTok v0.4 · Apache 2.0 · Pure Mojo + Native Python C-API Extension</text>
+</svg>

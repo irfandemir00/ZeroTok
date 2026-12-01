@@ -10,8 +10,11 @@ struct PreTokenizerMode(Copyable, Movable):
     """Supported pre-tokenization modes."""
 
     comptime CL100K = 0
+    comptime LLAMA3 = 0
     comptime NONE = 1
     comptime O200K = 2
+    comptime GPT2 = 3
+    comptime QWEN2 = 4
 
 
 @fieldwise_init
@@ -388,14 +391,16 @@ def _scan_ascii_punct_simd(data: Span[UInt8, _], start: Int) -> Int:
     return i
 
 
-def _match_contraction(data: Span[UInt8, _], pos: Int) -> Int:
-    """Match `(?i:'s|'t|'re|'ve|'m|'ll|'d)` at `pos`, returning byte length or 0."""
+def _match_contraction(
+    data: Span[UInt8, _], pos: Int, case_insensitive: Bool = True
+) -> Int:
+    """Match `'s|'t|'re|'ve|'m|'ll|'d` at `pos` (optionally case-insensitive), returning byte length or 0."""
     var n = len(data)
     if pos >= n or data[pos] != 39:  # '\''
         return 0
     if pos + 2 < n:
-        var b1 = _ascii_lower(data[pos + 1])
-        var b2 = _ascii_lower(data[pos + 2])
+        var b1 = _ascii_lower(data[pos + 1]) if case_insensitive else data[pos + 1]
+        var b2 = _ascii_lower(data[pos + 2]) if case_insensitive else data[pos + 2]
         if (
             (b1 == 114 and b2 == 101)  # 're
             or (b1 == 118 and b2 == 101)  # 've
@@ -403,7 +408,7 @@ def _match_contraction(data: Span[UInt8, _], pos: Int) -> Int:
         ):
             return 3
     if pos + 1 < n:
-        var b1 = _ascii_lower(data[pos + 1])
+        var b1 = _ascii_lower(data[pos + 1]) if case_insensitive else data[pos + 1]
         if (
             b1 == 115  # 's
             or b1 == 116  # 't
@@ -420,6 +425,7 @@ def _consume_punct_chunk(
     cp0: UInt32,
     len0: Int,
     allow_slash_tail: Bool,
+    allow_nl_tail: Bool = True,
 ) -> Int:
     """Match ` ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*` (or `[\\r\\n/]*` for o200k) at `pos`, returning end or -1."""
     var n = len(data)
@@ -467,17 +473,19 @@ def _consume_punct_chunk(
             else:
                 break
 
-    while end < n and (
-        data[end] == 13
-        or data[end] == 10
-        or (allow_slash_tail and data[end] == 47)
-    ):
-        end += 1
+    if allow_nl_tail or allow_slash_tail:
+        while end < n and (
+            (allow_nl_tail and (data[end] == 13 or data[end] == 10))
+            or (allow_slash_tail and data[end] == 47)
+        ):
+            end += 1
     return end
 
 
-def _consume_whitespace_chunk(data: Span[UInt8, _], pos: Int) -> Int:
-    """Match `\\s*[\\r\\n]+ | \\s+(?!\\S) | \\s+` starting at `pos`."""
+def _consume_whitespace_chunk(
+    data: Span[UInt8, _], pos: Int, split_newlines: Bool = True
+) -> Int:
+    """Match `\\s*[\\r\\n]+ | \\s+(?!\\S) | \\s+` (or `\\s+(?!\\S) | \\s+` if `split_newlines=False`)."""
     var n = len(data)
     var ws_end = pos
     var last_nl_end = -1
@@ -492,7 +500,7 @@ def _consume_whitespace_chunk(data: Span[UInt8, _], pos: Int) -> Int:
             if _is_ascii_ws(b):
                 last_ws_start = ws_end
                 ws_end += 1
-                if b == 10 or b == 13:
+                if split_newlines and (b == 10 or b == 13):
                     last_nl_end = ws_end
             else:
                 break
@@ -504,7 +512,7 @@ def _consume_whitespace_chunk(data: Span[UInt8, _], pos: Int) -> Int:
             else:
                 break
 
-    if last_nl_end != -1:
+    if split_newlines and last_nl_end != -1:
         return last_nl_end
     if ws_end < n and last_ws_start > pos:
         return last_ws_start
@@ -610,26 +618,94 @@ def _pretokenize_o200k_into(
         pos += len0
 
 
-def pretokenize_into(
-    data: Span[UInt8, _], mode: Int, mut out_chunks: List[ChunkSpan]
-):
-    """Split input UTF-8 byte span into zero-copy `ChunkSpan` ranges inside `out_chunks`.
-
-    Clears `out_chunks` before populating.
-    """
-    out_chunks.clear()
+def _scan_numbers(data: Span[UInt8, _], start: Int) -> Int:
+    """Consume `\\p{N}+` starting at `start`."""
     var n = len(data)
-    if n == 0:
-        return
+    var pos = start
+    while pos < n:
+        if data[pos] < 0x80:
+            if _is_ascii_digit(data[pos]):
+                pos += 1
+            else:
+                break
+        else:
+            var dn = decode_utf8_codepoint(data, pos)
+            if is_unicode_number(dn[0]):
+                pos += dn[1]
+            else:
+                break
+    return pos
 
-    if mode == PreTokenizerMode.NONE:
-        out_chunks.append(ChunkSpan(0, n))
-        return
 
-    if mode == PreTokenizerMode.O200K:
-        _pretokenize_o200k_into(data, out_chunks)
-        return
+def _pretokenize_gpt2_into(
+    data: Span[UInt8, _], mut out_chunks: List[ChunkSpan]
+):
+    """Match GPT-2 / `r50k_base` / `p50k_base` regex rules deterministically."""
+    var n = len(data)
+    var pos = 0
+    while pos < n:
+        # 1. Lowercase contractions: 's|'t|'re|'ve|'m|'ll|'d
+        var c_len = _match_contraction(data, pos, case_insensitive=False)
+        if c_len > 0:
+            out_chunks.append(ChunkSpan(pos, pos + c_len))
+            pos += c_len
+            continue
 
+        var d0 = decode_utf8_codepoint(data, pos)
+        var cp0 = d0[0]
+        var len0 = d0[1]
+
+        # 2. ?\p{L}+
+        if is_unicode_letter(cp0):
+            var end = _scan_letters(data, pos + len0)
+            out_chunks.append(ChunkSpan(pos, end))
+            pos = end
+            continue
+        if cp0 == 32 and pos + 1 < n:
+            var d1 = decode_utf8_codepoint(data, pos + 1)
+            if is_unicode_letter(d1[0]):
+                var end = _scan_letters(data, pos + 1 + d1[1])
+                out_chunks.append(ChunkSpan(pos, end))
+                pos = end
+                continue
+            if is_unicode_number(d1[0]):
+                var end = _scan_numbers(data, pos + 1 + d1[1])
+                out_chunks.append(ChunkSpan(pos, end))
+                pos = end
+                continue
+
+        # 3. \p{N}+ (no 3-digit cap in GPT-2)
+        if is_unicode_number(cp0):
+            var end = _scan_numbers(data, pos + len0)
+            out_chunks.append(ChunkSpan(pos, end))
+            pos = end
+            continue
+
+        # 4. ?[^\s\p{L}\p{N}]+
+        var punct_end = _consume_punct_chunk(
+            data, pos, cp0, len0, allow_slash_tail=False, allow_nl_tail=False
+        )
+        if punct_end != -1:
+            out_chunks.append(ChunkSpan(pos, punct_end))
+            pos = punct_end
+            continue
+
+        # 5, 6. \s+(?!\S) | \s+
+        if is_unicode_whitespace(cp0):
+            var end = _consume_whitespace_chunk(data, pos, split_newlines=False)
+            out_chunks.append(ChunkSpan(pos, end))
+            pos = end
+            continue
+
+        out_chunks.append(ChunkSpan(pos, pos + len0))
+        pos += len0
+
+
+def _pretokenize_cl100k_like_into(
+    data: Span[UInt8, _], mut out_chunks: List[ChunkSpan], max_digits: Int
+):
+    """Match `cl100k_base` / `llama3` (`max_digits=3`) or `qwen2` (`max_digits=1`) rules."""
+    var n = len(data)
     var pos = 0
     while pos < n:
         # 1. Contractions: (?i:'s|'t|'re|'ve|'m|'ll|'d)
@@ -664,11 +740,11 @@ def pretokenize_into(
                 pos = end
                 continue
 
-        # 3. \p{N}{1,3}
+        # 3. \p{N}{1,max_digits}
         if is_unicode_number(cp0):
             var end = pos + len0
             var digits = 1
-            while digits < 3 and end < n:
+            while digits < max_digits and end < n:
                 var dn = decode_utf8_codepoint(data, end)
                 if is_unicode_number(dn[0]):
                     end += dn[1]
@@ -696,3 +772,34 @@ def pretokenize_into(
         # Fallback: single unknown byte/codepoint
         out_chunks.append(ChunkSpan(pos, pos + len0))
         pos += len0
+
+
+def pretokenize_into(
+    data: Span[UInt8, _], mode: Int, mut out_chunks: List[ChunkSpan]
+):
+    """Split input UTF-8 byte span into zero-copy `ChunkSpan` ranges inside `out_chunks`.
+
+    Clears `out_chunks` before populating.
+    """
+    out_chunks.clear()
+    var n = len(data)
+    if n == 0:
+        return
+
+    if mode == PreTokenizerMode.NONE:
+        out_chunks.append(ChunkSpan(0, n))
+        return
+
+    if mode == PreTokenizerMode.O200K:
+        _pretokenize_o200k_into(data, out_chunks)
+        return
+
+    if mode == PreTokenizerMode.GPT2:
+        _pretokenize_gpt2_into(data, out_chunks)
+        return
+
+    if mode == PreTokenizerMode.QWEN2:
+        _pretokenize_cl100k_like_into(data, out_chunks, 1)
+        return
+
+    _pretokenize_cl100k_like_into(data, out_chunks, 3)

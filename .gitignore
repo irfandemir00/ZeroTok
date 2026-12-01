@@ -8,7 +8,13 @@ data/
 # Build artifacts
 *.mojoc
 *.mojopkg
+*.so
+*.dylib
 build/
+dist/
+*.egg-info/
+__pycache__/
+.pytest_cache/
 
 # OS / Editor
 .DS_Store

@@ -31,6 +31,12 @@ jobs:
       - name: Run unit tests
         run: pixi run test
 
+      - name: Build Python extension
+        run: pixi run build-py
+
+      - name: Run Python binding tests
+        run: pixi run test-py
+
       - name: Run offline benchmark
         run: pixi run bench
 
