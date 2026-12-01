@@ -119,10 +119,17 @@ def main() raises:
 
 ## Quick Start (Python)
 
-Build the native Mojo extension (`python/zerotok/_zerotok.so`) once:
+Install a self-contained wheel (no Mojo or Pixi installation required):
 
 ```bash
-pixi run build-py
+# From PyPI (once published)
+pip install zerotok
+
+# Or install a prebuilt wheel directly from GitHub Releases
+pip install https://github.com/irfandemir00/ZeroTok/releases/download/v0.4.0/zerotok-0.4.0-py3-none-manylinux_2_35_x86_64.whl
+
+# Or build a self-contained wheel locally with Pixi + Mojo
+pixi run build-wheel && pip install dist/zerotok-*.whl
 ```
 
 Use it as a drop-in `tiktoken` replacement or load HuggingFace `tokenizer.json` directly:
@@ -159,7 +166,10 @@ hf_enc = zerotok.from_hf_json("tests/fixtures/mini_hf_tokenizer.json")
 ZeroTok/
 ├── pixi.toml                              # Pixi workspace, c-compiler, and tasks
 ├── pyproject.toml                         # Python package metadata (v0.4.0)
-├── .github/workflows/ci.yml               # Linux & macOS CI (Mojo + Python tests, bench, pkg)
+├── setup.py                               # Binary py3-none-<platform> wheel shim
+├── .github/workflows/
+│   ├── ci.yml                             # Linux & macOS CI (Mojo + Python tests, bench, pkg)
+│   └── release-wheels.yml                 # Automated Linux x86_64/ARM64 & macOS wheel builds + PyPI
 ├── docs/assets/
 │   ├── benchmark_chart.svg                # Real-world 1 MB throughput chart
 │   └── architecture.svg                   # Pure Mojo zero-copy pipeline diagram
@@ -191,6 +201,7 @@ ZeroTok/
 │   ├── bench_zerotok.mojo                 # Real non-repeating & synthetic Mojo benchmark
 │   └── bench_compare.py                   # Head-to-head ZeroTok (Mojo+Py) vs tiktoken & HF tokenizers
 └── scripts/
+    ├── build_wheel.py                     # Self-contained wheel builder (auditwheel / delocate)
     ├── dump_tokens.mojo                   # Mojo token dumper for verification
     └── compare_tiktoken.py                # Exact token-ID & streaming/offset check vs OpenAI tiktoken
 ```

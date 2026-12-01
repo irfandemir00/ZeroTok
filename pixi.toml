@@ -19,6 +19,7 @@ test-streaming = "mojo run -I src tests/test_streaming.mojo"
 test-hf-json = "mojo run -I src tests/test_hf_json.mojo"
 test = { depends-on = ["test-base64", "test-vocab", "test-pretokenizer", "test-tokenizer", "test-streaming", "test-hf-json"] }
 build-py = "mojo build -O3 --emit shared-lib -I src src/zerotok_py.mojo -o python/zerotok/_zerotok.so"
+build-wheel = "python3 scripts/build_wheel.py"
 test-py = { cmd = "PYTHONPATH=python python3 -m unittest discover -s tests -p 'test_python_*.py' -v", depends-on = ["build-py"] }
 bench = "mojo run -I src benchmarks/bench_zerotok.mojo"
 bench-cl100k = "mojo run -I src benchmarks/bench_zerotok.mojo data/cl100k_base.tiktoken cl100k"
