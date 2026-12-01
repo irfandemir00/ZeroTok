@@ -61,16 +61,28 @@ def main() -> int:
         default="dist",
         help="Output directory for the repaired wheel (default: dist).",
     )
+    parser.add_argument(
+        "--target-cpu",
+        default="",
+        help="Mojo --target-cpu override (defaults to portable baseline: x86-64-v3 / generic / apple-m1).",
+    )
     args = parser.parse_args()
 
     system = platform.system()
     machine = platform.machine().lower()
     if machine in ("amd64", "x86_64"):
         arch = "x86_64"
+        default_cpu = "x86-64-v3"
     elif machine in ("aarch64", "arm64"):
         arch = "aarch64" if system == "Linux" else "arm64"
+        default_cpu = "apple-m1" if system == "Darwin" else "generic"
     else:
         raise RuntimeError(f"Unsupported architecture: {system} / {machine}")
+
+    target_cpu = args.target_cpu or default_cpu
+    build_env = os.environ.copy()
+    if system == "Darwin":
+        build_env.setdefault("MACOSX_DEPLOYMENT_TARGET", "14.0")
 
     so_path = ROOT / "python" / "zerotok" / "_zerotok.so"
     so_path.parent.mkdir(parents=True, exist_ok=True)
@@ -81,6 +93,8 @@ def main() -> int:
                 "mojo",
                 "build",
                 "-O3",
+                "--target-cpu",
+                target_cpu,
                 "--emit",
                 "shared-lib",
                 "-I",
@@ -88,7 +102,8 @@ def main() -> int:
                 "src/zerotok_py.mojo",
                 "-o",
                 str(so_path),
-            ]
+            ],
+            env=build_env,
         )
     elif not so_path.exists():
         raise FileNotFoundError(f"--skip-compile passed but {so_path} does not exist.")
@@ -109,7 +124,7 @@ def main() -> int:
             "run",
             "--no-project",
             "--with",
-            "setuptools>=68.0",
+            "setuptools>=77.0",
             "--with",
             "wheel",
             "--with",
@@ -123,7 +138,11 @@ def main() -> int:
             str(raw_dir),
             ".",
         ],
-        env=_clean_uv_env(),
+        env=_clean_uv_env(
+            {"MACOSX_DEPLOYMENT_TARGET": build_env["MACOSX_DEPLOYMENT_TARGET"]}
+            if system == "Darwin"
+            else None
+        ),
     )
 
     raw_wheels = list(raw_dir.glob("*.whl"))

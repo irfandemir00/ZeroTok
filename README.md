@@ -126,7 +126,7 @@ Install a self-contained wheel (no Mojo or Pixi installation required):
 pip install zerotok
 
 # Or install a prebuilt wheel directly from GitHub Releases
-pip install https://github.com/irfandemir00/ZeroTok/releases/download/v0.4.0/zerotok-0.4.0-py3-none-manylinux_2_35_x86_64.whl
+pip install https://github.com/irfandemir00/ZeroTok/releases/download/v0.4.1/zerotok-0.4.1-py3-none-manylinux_2_35_x86_64.whl
 
 # Or build a self-contained wheel locally with Pixi + Mojo
 pixi run build-wheel && pip install dist/zerotok-*.whl
