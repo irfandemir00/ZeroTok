@@ -4,57 +4,25 @@ from max.algorithm import parallelize
 from std.collections import Dict, List
 from std.memory import unsafe_memcpy
 
-from .bpe import (
+from ..bpe import (
     CHUNK_CACHE_MASK,
     CHUNK_CACHE_MAX_BYTES,
     BpeScratch,
     bpe_encode_chunk_no_direct,
+    lookup_chunk_cache,
+    store_chunk_cache,
 )
-from .hf_json import (
+from ..common.bytes import hash_bytes
+from ..hf_json import (
     HfAddedToken,
     parse_hf_tokenizer_file_parts,
     parse_hf_tokenizer_parts,
 )
-from .pretokenizer import ChunkSpan, PreTokenizerMode, pretokenize_into
-from .registry import encoding_name_for_model, resolve_encoding_path
-from .vocab import (
-    Vocab,
-    bytes_equal_simd,
-    find_byte_simd,
-    hash_bytes,
-    load_tiktoken_bytes,
-    load_tiktoken_file,
-)
-
-
-@fieldwise_init
-struct SpecialTokenEntry(Copyable, Movable):
-    """Registered special token string and its assigned token ID."""
-
-    var text: String
-    var id: Int
-
-
-@fieldwise_init
-struct TokenOffset(Copyable, ImplicitlyCopyable, Movable):
-    """Token ID with its UTF-8 byte span `[start, end)` in the original input."""
-
-    var id: Int
-    var start: Int
-    var end: Int
-
-
-struct EncodeContext(Movable):
-    """Reusable per-thread buffers (`chunks`, `BpeScratch`, temp tokens) for zero-alloc encoding."""
-
-    var chunks: List[ChunkSpan]
-    var scratch: BpeScratch
-    var tmp_tokens: List[Int]
-
-    def __init__(out self, chunk_capacity: Int = 256):
-        self.chunks = List[ChunkSpan](capacity=chunk_capacity)
-        self.scratch = BpeScratch()
-        self.tmp_tokens = List[Int](capacity=64)
+from ..pretokenizer import ChunkSpan, PreTokenizerMode, pretokenize_into
+from ..registry import encoding_name_for_model, resolve_encoding_path
+from ..vocab import Vocab, load_tiktoken_bytes, load_tiktoken_file
+from .special import find_next_special, register_special_token
+from .types import EncodeContext, SpecialTokenEntry, TokenOffset
 
 
 struct Tokenizer(Movable):
@@ -169,51 +137,17 @@ struct Tokenizer(Movable):
         """Total number of base + special tokens."""
         return len(self.vocab) + len(self.special_tokens)
 
-    def _rebuild_special_index(mut self):
-        # Insertion sort descending by UTF-8 byte length for longest-first matching.
-        var n = len(self.special_tokens)
-        for i in range(1, n):
-            var key = self.special_tokens[i].copy()
-            var key_len = len(key.text.as_bytes())
-            var j = i - 1
-            while j >= 0 and len(self.special_tokens[j].text.as_bytes()) < key_len:
-                self.special_tokens[j + 1] = self.special_tokens[j].copy()
-                j -= 1
-            self.special_tokens[j + 1] = key^
-
-        self.special_id_to_idx.clear()
-        if n == 0:
-            self._common_special_first_byte = -1
-            return
-
-        var common = Int(self.special_tokens[0].text.as_bytes()[0])
-        for i in range(n):
-            self.special_id_to_idx[self.special_tokens[i].id] = i
-            if Int(self.special_tokens[i].text.as_bytes()[0]) != common:
-                common = -1
-        self._common_special_first_byte = common
-
     def add_special_token(
         mut self, token: StringSpan, token_id: Int
     ) raises:
         """Register a special token string and its unique token ID."""
-        if len(token.as_bytes()) == 0:
-            raise Error("Special token cannot be empty")
-        if token_id < 0:
-            raise Error(
-                "Special token ID must be non-negative, got "
-                + String(token_id)
-            )
-        if self.vocab.has_id(token_id) or token_id in self.special_id_to_idx:
-            raise Error("Duplicate token ID for special token: " + String(token_id))
-
-        var tok_str = String(token)
-        for i in range(len(self.special_tokens)):
-            if self.special_tokens[i].text == tok_str:
-                raise Error("Duplicate special token text: " + tok_str)
-
-        self.special_tokens.append(SpecialTokenEntry(tok_str^, token_id))
-        self._rebuild_special_index()
+        self._common_special_first_byte = register_special_token(
+            self.vocab,
+            self.special_tokens,
+            self.special_id_to_idx,
+            token,
+            token_id,
+        )
 
     def add_cl100k_special_tokens(mut self) raises:
         """Register standard OpenAI `cl100k_base` special tokens."""
@@ -250,6 +184,45 @@ struct Tokenizer(Movable):
         self.add_special_token("<|eot_id|>", 128009)
         self.add_special_token("<|python_tag|>", 128010)
 
+    def _encode_chunk_to_tmp(
+        self,
+        data: Span[UInt8, _],
+        c: ChunkSpan,
+        mut ctx: EncodeContext,
+    ) -> Int:
+        """Encode one pre-tokenized chunk, returning direct token ID or -1 (tokens in `ctx.tmp_tokens`)."""
+        var chunk = data[c.start : c.end]
+        var chunk_len = c.end - c.start
+
+        if not self.vocab.has_explicit_merges:
+            var direct = self.vocab.lookup(chunk)
+            if direct >= 0:
+                return direct
+
+        ctx.tmp_tokens.clear()
+        if chunk_len <= CHUNK_CACHE_MAX_BYTES:
+            var h = hash_bytes(chunk)
+            var slot = Int(h) & CHUNK_CACHE_MASK
+            var hit = lookup_chunk_cache(ctx.scratch, data, chunk, h, slot)
+            if hit[0]:
+                var t_off = hit[1]
+                var t_len = hit[2]
+                for k in range(t_len):
+                    ctx.tmp_tokens.append(ctx.scratch.cache_tokens[t_off + k])
+                return -1
+
+            bpe_encode_chunk_no_direct(
+                self.vocab, chunk, ctx.tmp_tokens, ctx.scratch
+            )
+            store_chunk_cache(
+                ctx.scratch, slot, h, c.start, chunk_len, ctx.tmp_tokens[:]
+            )
+        else:
+            bpe_encode_chunk_no_direct(
+                self.vocab, chunk, ctx.tmp_tokens, ctx.scratch
+            )
+        return -1
+
     def _encode_ordinary_bytes_into(
         self,
         data: Span[UInt8, _],
@@ -261,7 +234,6 @@ struct Tokenizer(Movable):
             return
         pretokenize_into(data, self.pretokenizer_mode, chunks)
         scratch.reset_chunk_cache()
-        var gen = scratch.cache_generation
 
         for i in range(len(chunks)):
             var c = chunks[i]
@@ -279,33 +251,24 @@ struct Tokenizer(Movable):
             if chunk_len <= CHUNK_CACHE_MAX_BYTES:
                 var h = hash_bytes(chunk)
                 var slot = Int(h) & CHUNK_CACHE_MASK
-                if (
-                    scratch.cache_gen[slot] == gen
-                    and scratch.cache_hash[slot] == h
-                    and scratch.cache_src_len[slot] == chunk_len
-                ):
-                    var s_start = scratch.cache_src_start[slot]
-                    if bytes_equal_simd(
-                        data[s_start : s_start + chunk_len], chunk
-                    ):
-                        var t_off = scratch.cache_tok_off[slot]
-                        var t_len = scratch.cache_tok_len[slot]
-                        for k in range(t_len):
-                            out.append(scratch.cache_tokens[t_off + k])
-                        continue
+                var hit = lookup_chunk_cache(scratch, data, chunk, h, slot)
+                if hit[0]:
+                    var t_off = hit[1]
+                    var t_len = hit[2]
+                    for k in range(t_len):
+                        out.append(scratch.cache_tokens[t_off + k])
+                    continue
 
                 var out_before = len(out)
                 bpe_encode_chunk_no_direct(self.vocab, chunk, out, scratch)
-                var produced = len(out) - out_before
-                var t_off = len(scratch.cache_tokens)
-                for k in range(produced):
-                    scratch.cache_tokens.append(out[out_before + k])
-                scratch.cache_gen[slot] = gen
-                scratch.cache_hash[slot] = h
-                scratch.cache_src_start[slot] = c.start
-                scratch.cache_src_len[slot] = chunk_len
-                scratch.cache_tok_off[slot] = t_off
-                scratch.cache_tok_len[slot] = produced
+                store_chunk_cache(
+                    scratch,
+                    slot,
+                    h,
+                    c.start,
+                    chunk_len,
+                    out[out_before : len(out)],
+                )
             else:
                 bpe_encode_chunk_no_direct(self.vocab, chunk, out, scratch)
 
@@ -318,55 +281,14 @@ struct Tokenizer(Movable):
             return 0
         pretokenize_into(data, self.pretokenizer_mode, ctx.chunks)
         ctx.scratch.reset_chunk_cache()
-        var gen = ctx.scratch.cache_generation
         var total = 0
 
         for i in range(len(ctx.chunks)):
             var c = ctx.chunks[i]
-            var chunk = data[c.start : c.end]
-            var chunk_len = c.end - c.start
-
-            if not self.vocab.has_explicit_merges:
-                var direct = self.vocab.lookup(chunk)
-                if direct >= 0:
-                    total += 1
-                    continue
-
-            if chunk_len <= CHUNK_CACHE_MAX_BYTES:
-                var h = hash_bytes(chunk)
-                var slot = Int(h) & CHUNK_CACHE_MASK
-                if (
-                    ctx.scratch.cache_gen[slot] == gen
-                    and ctx.scratch.cache_hash[slot] == h
-                    and ctx.scratch.cache_src_len[slot] == chunk_len
-                ):
-                    var s_start = ctx.scratch.cache_src_start[slot]
-                    if bytes_equal_simd(
-                        data[s_start : s_start + chunk_len], chunk
-                    ):
-                        total += ctx.scratch.cache_tok_len[slot]
-                        continue
-
-                ctx.tmp_tokens.clear()
-                bpe_encode_chunk_no_direct(
-                    self.vocab, chunk, ctx.tmp_tokens, ctx.scratch
-                )
-                var produced = len(ctx.tmp_tokens)
-                var t_off = len(ctx.scratch.cache_tokens)
-                for k in range(produced):
-                    ctx.scratch.cache_tokens.append(ctx.tmp_tokens[k])
-                ctx.scratch.cache_gen[slot] = gen
-                ctx.scratch.cache_hash[slot] = h
-                ctx.scratch.cache_src_start[slot] = c.start
-                ctx.scratch.cache_src_len[slot] = chunk_len
-                ctx.scratch.cache_tok_off[slot] = t_off
-                ctx.scratch.cache_tok_len[slot] = produced
-                total += produced
+            var direct = self._encode_chunk_to_tmp(data, c, ctx)
+            if direct >= 0:
+                total += 1
             else:
-                ctx.tmp_tokens.clear()
-                bpe_encode_chunk_no_direct(
-                    self.vocab, chunk, ctx.tmp_tokens, ctx.scratch
-                )
                 total += len(ctx.tmp_tokens)
 
         return total
@@ -382,60 +304,16 @@ struct Tokenizer(Movable):
             return
         pretokenize_into(data, self.pretokenizer_mode, ctx.chunks)
         ctx.scratch.reset_chunk_cache()
-        var gen = ctx.scratch.cache_generation
 
         for i in range(len(ctx.chunks)):
             var c = ctx.chunks[i]
-            var chunk = data[c.start : c.end]
-            var chunk_len = c.end - c.start
             var byte_pos = base_offset + c.start
-
-            if not self.vocab.has_explicit_merges:
-                var direct = self.vocab.lookup(chunk)
-                if direct >= 0:
-                    out.append(TokenOffset(direct, byte_pos, byte_pos + chunk_len))
-                    continue
-
-            ctx.tmp_tokens.clear()
-            if chunk_len <= CHUNK_CACHE_MAX_BYTES:
-                var h = hash_bytes(chunk)
-                var slot = Int(h) & CHUNK_CACHE_MASK
-                var hit = False
-                if (
-                    ctx.scratch.cache_gen[slot] == gen
-                    and ctx.scratch.cache_hash[slot] == h
-                    and ctx.scratch.cache_src_len[slot] == chunk_len
-                ):
-                    var s_start = ctx.scratch.cache_src_start[slot]
-                    if bytes_equal_simd(
-                        data[s_start : s_start + chunk_len], chunk
-                    ):
-                        var t_off = ctx.scratch.cache_tok_off[slot]
-                        var t_len = ctx.scratch.cache_tok_len[slot]
-                        for k in range(t_len):
-                            ctx.tmp_tokens.append(
-                                ctx.scratch.cache_tokens[t_off + k]
-                            )
-                        hit = True
-
-                if not hit:
-                    bpe_encode_chunk_no_direct(
-                        self.vocab, chunk, ctx.tmp_tokens, ctx.scratch
-                    )
-                    var produced = len(ctx.tmp_tokens)
-                    var t_off = len(ctx.scratch.cache_tokens)
-                    for k in range(produced):
-                        ctx.scratch.cache_tokens.append(ctx.tmp_tokens[k])
-                    ctx.scratch.cache_gen[slot] = gen
-                    ctx.scratch.cache_hash[slot] = h
-                    ctx.scratch.cache_src_start[slot] = c.start
-                    ctx.scratch.cache_src_len[slot] = chunk_len
-                    ctx.scratch.cache_tok_off[slot] = t_off
-                    ctx.scratch.cache_tok_len[slot] = produced
-            else:
-                bpe_encode_chunk_no_direct(
-                    self.vocab, chunk, ctx.tmp_tokens, ctx.scratch
+            var direct = self._encode_chunk_to_tmp(data, c, ctx)
+            if direct >= 0:
+                out.append(
+                    TokenOffset(direct, byte_pos, base_offset + c.end)
                 )
+                continue
 
             for k in range(len(ctx.tmp_tokens)):
                 var tid = ctx.tmp_tokens[k]
@@ -469,44 +347,9 @@ struct Tokenizer(Movable):
     def _find_next_special(
         self, data: Span[UInt8, _], start: Int
     ) -> Tuple[Int, Int]:
-        """Return `(match_pos, special_idx)` for earliest special token >= `start`, or `(-1, -1)`."""
-        var n = len(data)
-        var num_specials = len(self.special_tokens)
-        if num_specials == 0 or start >= n:
-            return (-1, -1)
-
-        # Fast SIMD first-byte jump when all special tokens share the same leading byte (e.g. '<').
-        if self._common_special_first_byte >= 0:
-            var target = UInt8(self._common_special_first_byte)
-            var pos = start
-            while pos < n:
-                var hit = find_byte_simd(data, pos, target)
-                if hit < 0:
-                    return (-1, -1)
-                for s_idx in range(num_specials):
-                    var s_bytes = self.special_tokens[s_idx].text.as_bytes()
-                    var slen = len(s_bytes)
-                    if hit + slen <= n and bytes_equal_simd(
-                        data[hit : hit + slen], s_bytes
-                    ):
-                        return (hit, s_idx)
-                pos = hit + 1
-            return (-1, -1)
-
-        # General scan for arbitrary leading bytes.
-        var pos = start
-        while pos < n:
-            var b = data[pos]
-            for s_idx in range(num_specials):
-                var s_bytes = self.special_tokens[s_idx].text.as_bytes()
-                if s_bytes[0] == b:
-                    var slen = len(s_bytes)
-                    if pos + slen <= n and bytes_equal_simd(
-                        data[pos : pos + slen], s_bytes
-                    ):
-                        return (pos, s_idx)
-            pos += 1
-        return (-1, -1)
+        return find_next_special(
+            self.special_tokens, self._common_special_first_byte, data, start
+        )
 
     def encode_into(
         self,

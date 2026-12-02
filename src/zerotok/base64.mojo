@@ -1,9 +1,8 @@
 """Pure Mojo Base64 decoder with SIMD ASCII validation and zero-copy Span input."""
 
 from std.collections import List
-from std.sys import simd_width_of
 
-comptime SIMD_U8_WIDTH = simd_width_of[DType.uint8]()
+from .common.bytes import SIMD_U8_WIDTH
 
 
 def _decode_b64_char(b: UInt8) -> Int:

@@ -1,99 +1,14 @@
-"""Flat byte-arena vocabulary, SIMD byte utilities, open-addressed hash table, and .tiktoken loader."""
+"""Flat byte-arena vocabulary and open-addressed hash/merge tables."""
 
 from std.collections import List
-from std.sys import simd_width_of
 
-from .base64 import decode_base64_into
-
-comptime SIMD_U8_WIDTH = simd_width_of[DType.uint8]()
-
-
-def find_byte_simd(data: Span[UInt8, _], start: Int, target: UInt8) -> Int:
-    """Find the first index >= `start` where `data[idx] == target`, or -1 if not found."""
-    var n = len(data)
-    var i = start
-    var ptr = data.unsafe_ptr()
-    var target_vec = SIMD[DType.uint8, SIMD_U8_WIDTH](target)
-
-    while i + SIMD_U8_WIDTH <= n:
-        var chunk = ptr.unsafe_offset(i).unsafe_load[width=SIMD_U8_WIDTH]()
-        var matches = chunk.eq(target_vec)
-        if matches.reduce_or():
-            for lane in range(SIMD_U8_WIDTH):
-                if data[i + lane] == target:
-                    return i + lane
-        i += SIMD_U8_WIDTH
-
-    while i < n:
-        if data[i] == target:
-            return i
-        i += 1
-    return -1
-
-
-def bytes_equal_simd(
-    a: Span[mut=False, UInt8, _], b: Span[mut=False, UInt8, _]
-) -> Bool:
-    """SIMD-accelerated equality check between two byte spans."""
-    var n = len(a)
-    if n != len(b):
-        return False
-    if n == 0:
-        return True
-
-    var pa = a.unsafe_ptr()
-    var pb = b.unsafe_ptr()
-    var i = 0
-    while i + SIMD_U8_WIDTH <= n:
-        var va = pa.unsafe_offset(i).unsafe_load[width=SIMD_U8_WIDTH]()
-        var vb = pb.unsafe_offset(i).unsafe_load[width=SIMD_U8_WIDTH]()
-        if va.ne(vb).reduce_or():
-            return False
-        i += SIMD_U8_WIDTH
-
-    while i < n:
-        if a[i] != b[i]:
-            return False
-        i += 1
-    return True
-
-
-def hash_bytes(data: Span[UInt8, _]) -> UInt64:
-    """64-bit FNV-1a hash with splitmix64 avalanche finalizer for short BPE tokens."""
-    var h = UInt64(0xCBF29CE484222325)
-    var n = len(data)
-    for i in range(n):
-        h ^= UInt64(data[i])
-        h *= UInt64(0x100000001B3)
-    # SplitMix64 finalizer for strong low-bit mixing on power-of-two table masks.
-    h ^= h >> 30
-    h *= UInt64(0xBF58476D1CE4E5B9)
-    h ^= h >> 27
-    h *= UInt64(0x94D049BB133111EB)
-    h ^= h >> 31
-    return h
-
-
-def _next_power_of_two(n: Int) -> Int:
-    var cap = 16
-    while cap < n:
-        cap <<= 1
-    return cap
-
-
-def _hash_pair(key: UInt64) -> UInt64:
-    """SplitMix64 hash for packed `(left_id, right_id)` pair keys."""
-    var h = key + UInt64(0x9E3779B97F4A7C15)
-    h ^= h >> 30
-    h *= UInt64(0xBF58476D1CE4E5B9)
-    h ^= h >> 27
-    h *= UInt64(0x94D049BB133111EB)
-    h ^= h >> 31
-    return h
-
-
-def _pack_pair(left_id: Int, right_id: Int) -> UInt64:
-    return (UInt64(UInt32(left_id)) << 32) | UInt64(UInt32(right_id))
+from ..common.bytes import (
+    bytes_equal_simd,
+    hash_bytes,
+    hash_pair,
+    next_power_of_two,
+    pack_pair,
+)
 
 
 @fieldwise_init
@@ -126,7 +41,7 @@ struct Vocab(Movable, Sized):
     var merge_count: Int
 
     def __init__(out self, initial_capacity: Int = 1024):
-        var table_cap = _next_power_of_two((initial_capacity * 10) // 7 + 16)
+        var table_cap = next_power_of_two((initial_capacity * 10) // 7 + 16)
         self.arena = List[UInt8](capacity=initial_capacity * 6)
         self.id_to_slice = List[TokenSlice](capacity=initial_capacity)
         self.ht_hashes = List[UInt64](capacity=table_cap)
@@ -228,7 +143,7 @@ struct Vocab(Movable, Sized):
             self.max_token_len = tok_len
 
     def _init_or_grow_merges(mut self, target_entries: Int = 1024):
-        var new_cap = _next_power_of_two((target_entries * 10) // 7 + 16)
+        var new_cap = next_power_of_two((target_entries * 10) // 7 + 16)
         if len(self.merge_ranks) >= new_cap:
             new_cap = len(self.merge_ranks) * 2
         var new_keys = List[UInt64](length=new_cap, fill=UInt64(0))
@@ -241,7 +156,7 @@ struct Vocab(Movable, Sized):
             var r = self.merge_ranks[i]
             if r >= 0:
                 var k = self.merge_keys[i]
-                var slot = Int(_hash_pair(k)) & mask
+                var slot = Int(hash_pair(k)) & mask
                 while new_ranks[slot] >= 0:
                     slot = (slot + 1) & mask
                 new_keys[slot] = k
@@ -267,9 +182,9 @@ struct Vocab(Movable, Sized):
         elif (self.merge_count + 1) * 10 >= len(self.merge_ranks) * 7:
             self._init_or_grow_merges(self.merge_count + 1)
 
-        var key = _pack_pair(left_id, right_id)
+        var key = pack_pair(left_id, right_id)
         var mask = len(self.merge_ranks) - 1
-        var slot = Int(_hash_pair(key)) & mask
+        var slot = Int(hash_pair(key)) & mask
         while self.merge_ranks[slot] >= 0:
             if self.merge_keys[slot] == key:
                 if rank < self.merge_ranks[slot]:
@@ -287,9 +202,9 @@ struct Vocab(Movable, Sized):
         """Return `(rank, result_id)` for `(left_id, right_id)`, or `(-1, -1)` if absent."""
         if len(self.merge_ranks) == 0:
             return (-1, -1)
-        var key = _pack_pair(left_id, right_id)
+        var key = pack_pair(left_id, right_id)
         var mask = len(self.merge_ranks) - 1
-        var slot = Int(_hash_pair(key)) & mask
+        var slot = Int(hash_pair(key)) & mask
         while True:
             var r = self.merge_ranks[slot]
             if r < 0:
@@ -330,68 +245,3 @@ struct Vocab(Movable, Sized):
         if sl.length < 0:
             raise Error("Token ID not found in vocabulary: " + String(token_id))
         return Span(self.arena)[sl.offset : sl.offset + sl.length]
-
-
-def _parse_ascii_uint(span: Span[UInt8, _]) raises -> Int:
-    """Parse a non-negative ASCII base-10 integer from a byte span."""
-    var n = len(span)
-    if n == 0:
-        raise Error("Empty rank integer in .tiktoken line")
-    var val = 0
-    for i in range(n):
-        var b = span[i]
-        if b < 48 or b > 57:
-            raise Error("Invalid digit in .tiktoken rank")
-        val = val * 10 + (Int(b) - 48)
-    return val
-
-
-def load_tiktoken_bytes(data: Span[UInt8, _]) raises -> Vocab:
-    """Parse a `.tiktoken` file buffer (`<base64_token> <rank>\\n`) into a Vocab."""
-    var n = len(data)
-    # Rough estimate: average .tiktoken line is ~16 bytes.
-    var est_entries = n // 16 + 256
-    var vocab = Vocab(initial_capacity=est_entries)
-    var scratch = List[UInt8](capacity=64)
-
-    var pos = 0
-    var line_no = 0
-    while pos < n:
-        var nl = find_byte_simd(data, pos, UInt8(10))  # '\n'
-        var line_end = nl if nl != -1 else n
-        var next_pos = nl + 1 if nl != -1 else n
-        line_no += 1
-
-        # Trim optional trailing '\r' (CRLF support).
-        if line_end > pos and data[line_end - 1] == UInt8(13):
-            line_end -= 1
-
-        # Skip blank lines.
-        if line_end == pos:
-            pos = next_pos
-            continue
-
-        var line_span = data[pos:line_end]
-        var sp = find_byte_simd(line_span, 0, UInt8(32))  # ' '
-        if sp <= 0 or sp + 1 >= len(line_span):
-            raise Error(
-                "Malformed .tiktoken entry at line " + String(line_no)
-            )
-
-        var b64_span = line_span[0:sp]
-        var rank_span = line_span[sp + 1 : len(line_span)]
-
-        decode_base64_into(b64_span, scratch)
-        var rank = _parse_ascii_uint(rank_span)
-        vocab.insert(scratch[:], rank)
-
-        pos = next_pos
-
-    return vocab^
-
-
-def load_tiktoken_file(path: StringSpan) raises -> Vocab:
-    """Read and parse a `.tiktoken` vocabulary file from disk."""
-    with open(path, "r") as f:
-        var raw = f.read_bytes()
-        return load_tiktoken_bytes(raw[:])
