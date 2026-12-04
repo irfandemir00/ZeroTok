@@ -24,7 +24,14 @@ def _parse_ascii_uint(span: Span[UInt8, _]) raises -> Int:
 
 
 def load_tiktoken_bytes(data: Span[UInt8, _]) raises -> Vocab:
-    """Parse a `.tiktoken` file buffer (`<base64_token> <rank>\\n`) into a Vocab."""
+    """Parse a `.tiktoken` file buffer (`<base64_token> <rank>\\n`) into a `Vocab`.
+
+    Supports both LF and CRLF line endings and skips blank lines.
+
+    Raises:
+        Error: On malformed lines missing the space separator, invalid Base64
+            tokens, non-integer/negative ranks, or duplicate token IDs/sequences.
+    """
     var n = len(data)
     # Rough estimate: average .tiktoken line is ~16 bytes.
     var est_entries = n // 16 + 256
@@ -68,7 +75,11 @@ def load_tiktoken_bytes(data: Span[UInt8, _]) raises -> Vocab:
 
 
 def load_tiktoken_file(path: StringSpan) raises -> Vocab:
-    """Read and parse a `.tiktoken` vocabulary file from disk."""
+    """Read and parse a `.tiktoken` vocabulary file from `path` into a `Vocab`.
+
+    Raises:
+        Error: On file open/read failure or malformed `.tiktoken` entries.
+    """
     with open(path, "r") as f:
         var raw = f.read_bytes()
         return load_tiktoken_bytes(raw[:])

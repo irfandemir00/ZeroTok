@@ -21,7 +21,7 @@ class StreamingDecoder:
     """
 
     def __init__(self, encoding: Encoding) -> None:
-        """Bind a new streaming decoder buffer to `encoding`."""
+        """Bind a new UTF-8 streaming decoder buffer to `encoding` (`Encoding`)."""
         self._tok = encoding._inner
         self._dec = _zerotok.PyStreamingDecoder()
 
@@ -42,14 +42,14 @@ class StreamingDecoder:
         return self._dec.push_many(self._tok, token_ids)
 
     def flush(self) -> str:
-        """Flush remaining buffered bytes at end-of-stream (replacing truncated UTF-8 with U+FFFD)."""
+        """Flush and clear remaining buffered bytes at end-of-stream (truncated UTF-8 becomes U+FFFD)."""
         return self._dec.flush()
 
     def reset(self) -> None:
-        """Discard any buffered incomplete UTF-8 bytes."""
+        """Discard any buffered incomplete UTF-8 bytes without emitting text."""
         self._dec.reset()
 
     @property
     def has_pending(self) -> bool:
-        """Return True when incomplete trailing UTF-8 bytes are buffered."""
+        """Return True when incomplete trailing UTF-8 bytes remain buffered across `push` calls."""
         return bool(self._dec.has_pending())

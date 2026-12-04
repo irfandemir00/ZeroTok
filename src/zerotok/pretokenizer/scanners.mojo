@@ -140,7 +140,18 @@ def scan_letters(data: Span[UInt8, _], start: Int) -> Int:
 
 
 def scan_numbers(data: Span[UInt8, _], start: Int) -> Int:
-    """Consume contiguous Unicode numeric codepoints (`\\p{N}+`) starting at `start`."""
+    """Consume contiguous Unicode numeric codepoints (`\\p{N}+`) starting at `start`.
+
+    Uses a fast ASCII digit check for bytes `< 0x80` and falls back to UTF-8
+    codepoint decoding with `is_unicode_number` for multi-byte characters.
+
+    Args:
+        data: Input UTF-8 byte span.
+        start: Starting byte offset within `data`.
+
+    Returns:
+        First byte index `>= start` that is not a Unicode number, or `len(data)`.
+    """
     var n = len(data)
     var pos = start
     while pos < n:
@@ -161,7 +172,19 @@ def scan_numbers(data: Span[UInt8, _], start: Int) -> Int:
 def scan_numbers_capped(
     data: Span[UInt8, _], start: Int, max_digits: Int
 ) -> Int:
-    """Consume up to `max_digits` total numeric codepoints, assuming 1 matched before `start`."""
+    """Consume up to `max_digits` total numeric codepoints, assuming 1 matched before `start`.
+
+    Used for bounded numeric runs such as `cl100k_base` / `o200k_base` `\\p{N}{1,3}`.
+    Precondition: exactly 1 numeric codepoint immediately precedes `start`.
+
+    Args:
+        data: Input UTF-8 byte span.
+        start: Byte offset immediately after the first numeric codepoint.
+        max_digits: Maximum total digits allowed in the run (including the first).
+
+    Returns:
+        Exclusive byte end offset after at most `max_digits - 1` additional digits.
+    """
     var n = len(data)
     var end = start
     var digits = 1

@@ -8,19 +8,25 @@ from .tokenizer import Tokenizer
 
 
 struct StreamingDecoder(Movable):
-    """Incrementally decodes token IDs into UTF-8 strings without splitting multi-byte codepoints."""
+    """Incrementally decodes token IDs into UTF-8 strings without splitting multi-byte codepoints.
+
+    Incomplete trailing multi-byte sequences remain buffered in `pending` until subsequent
+    bytes complete them or `flush()` is called. Invalid byte sequences are emitted
+    immediately with lossy `U+FFFD` replacement.
+    """
 
     var pending: List[UInt8]
 
     def __init__(out self):
+        """Initialize an empty streaming decoder with a 32-byte `pending` buffer."""
         self.pending = List[UInt8](capacity=32)
 
     def reset(mut self):
-        """Discard any buffered incomplete UTF-8 bytes."""
+        """Discard any buffered incomplete UTF-8 bytes without emitting replacement output."""
         self.pending.clear()
 
     def has_pending(self) -> Bool:
-        """Return True if incomplete trailing UTF-8 bytes are currently buffered."""
+        """Return True if incomplete trailing UTF-8 bytes are currently buffered in `pending`."""
         return len(self.pending) > 0
 
     def _compute_emit_len(self) -> Int:
@@ -99,13 +105,21 @@ struct StreamingDecoder(Movable):
         return out^
 
     def push_bytes(mut self, data: Span[UInt8, _]) -> String:
-        """Append raw token bytes and return any newly completed UTF-8 text."""
+        """Append raw token bytes to `pending` and return all newly completed UTF-8 text.
+
+        Incomplete multi-byte UTF-8 sequences at the end of `pending` are retained
+        across calls; malformed bytes are emitted as `U+FFFD`.
+        """
         for i in range(len(data)):
             self.pending.append(data[i])
         return self._emit_ready()
 
     def push(mut self, tok: Tokenizer, token_id: Int) raises -> String:
-        """Append one token ID and return all complete UTF-8 text emitted so far."""
+        """Append one base or special `token_id` and return all newly completed UTF-8 text.
+
+        Raises:
+            Error: If `token_id` is negative or absent from `tok`'s vocabulary and special tokens.
+        """
         if tok.vocab.has_id(token_id):
             var bs = tok.vocab.token_bytes(token_id)
             return self.push_bytes(bs)
@@ -115,7 +129,11 @@ struct StreamingDecoder(Movable):
         raise Error("Unknown token ID during streaming decode: " + String(token_id))
 
     def push_many(mut self, tok: Tokenizer, tokens: Span[Int, _]) raises -> String:
-        """Append a span of token IDs and return all complete UTF-8 text emitted so far."""
+        """Append a span of `tokens` and return all complete UTF-8 text emitted once at the end.
+
+        Raises:
+            Error: If any token ID in `tokens` is negative or unknown.
+        """
         for i in range(len(tokens)):
             var tid = tokens[i]
             if tok.vocab.has_id(tid):
@@ -134,7 +152,10 @@ struct StreamingDecoder(Movable):
         return self._emit_ready()
 
     def flush(mut self) -> String:
-        """Flush any remaining buffered bytes at end-of-stream (lossy on truncated UTF-8)."""
+        """Flush any remaining buffered bytes at end-of-stream and clear `pending`.
+
+        Any truncated trailing UTF-8 sequence is decoded lossily using `U+FFFD`.
+        """
         if len(self.pending) == 0:
             return String("")
         var out = String(from_utf8_lossy=self.pending[:])

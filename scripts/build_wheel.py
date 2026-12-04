@@ -52,6 +52,11 @@ def _run(cmd: list[str], env: dict[str, str] | None = None) -> None:
 
 
 def main() -> int:
+    """Compile `_zerotok`, build a raw wheel, and repair it into a self-contained wheel.
+
+    Supports `--skip-compile`, `--outdir`, and `--target-cpu` CLI flags and repairs
+    Mojo runtime shared libraries via `auditwheel` (Linux) or `delocate` (macOS).
+    """
     parser = argparse.ArgumentParser(description="Build self-contained ZeroTok wheel.")
     parser.add_argument(
         "--skip-compile",

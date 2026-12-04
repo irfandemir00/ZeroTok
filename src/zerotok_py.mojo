@@ -12,14 +12,22 @@ from zerotok_py_tokenizer import PyTokenizer
 
 
 def py_encoding_name_for_model(model_obj: PythonObject) raises -> PythonObject:
-    """Resolve a Python model name string to its canonical encoding name."""
+    """Resolve a Python model name string to its canonical encoding name.
+
+    Raises:
+        Error: If `model_obj` cannot be converted to `str` or does not map to a supported encoding.
+    """
     var model = String(py=model_obj)
     return PythonObject(encoding_name_for_model(model))
 
 
 @export
 def PyInit__zerotok() abi("C") -> PythonObject:
-    """CPython module entrypoint initializing `_zerotok` types and functions."""
+    """CPython module entrypoint initializing `_zerotok` types and module functions.
+
+    Registers `PyTokenizer`, `PyStreamingDecoder`, and `encoding_name_for_model` via
+    `PythonModuleBuilder`. Aborts the process if module registration fails.
+    """
     try:
         var m = PythonModuleBuilder("_zerotok")
         _ = (

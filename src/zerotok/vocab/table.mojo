@@ -17,7 +17,10 @@ from ..common.bytes import (
 
 @fieldwise_init
 struct TokenSlice(Copyable, ImplicitlyCopyable, Movable):
-    """Offset and byte length into Vocab's flat byte arena (`length == -1` means unoccupied)."""
+    """Offset and byte length into `Vocab`'s flat byte arena.
+
+    Sentinel `length == -1` (and `offset == -1`) indicates an unoccupied token ID slot.
+    """
 
     var offset: Int32
     var length: Int32
@@ -25,7 +28,11 @@ struct TokenSlice(Copyable, ImplicitlyCopyable, Movable):
 
 @fieldwise_init
 struct VocabSlot(Copyable, ImplicitlyCopyable, Movable):
-    """Compact 16-byte open-addressed hash slot (4 slots per 64-byte cache line)."""
+    """Compact 16-byte open-addressed hash slot (4 slots per 64-byte cache line).
+
+    Stores packed little-endian bytes in `key_or_hash` when `tok_len <= 8` or the
+    64-bit hash otherwise; `id == -1` marks an unoccupied slot.
+    """
 
     var key_or_hash: UInt64  # Packed bytes if tok_len <= 8, else 64-bit hash
     var id: Int32            # -1 means unoccupied
@@ -78,12 +85,15 @@ struct Vocab(Movable, Sized):
         self.merge_count = 0
 
     def __len__(self) -> Int:
-        """Return the number of base vocabulary entries currently stored."""
+        """Return the number of base vocabulary entries stored (excludes special tokens)."""
         return self.count
 
     @always_inline
     def has_id(self, token_id: Int) -> Bool:
-        """Return True if `token_id` is registered in the base vocabulary in O(1) time."""
+        """Return True if `token_id` is registered in the base vocabulary in O(1) time.
+
+        Returns False for negative or out-of-range IDs as well as sparse gaps.
+        """
         if token_id < 0 or token_id >= len(self.id_to_slice):
             return False
         return self.id_to_slice[token_id].length >= 0
@@ -239,7 +249,10 @@ struct Vocab(Movable, Sized):
         self.merge_results = new_results^
 
     def reserve_merges(mut self, expected_merges: Int):
-        """Pre-allocate the open-addressed explicit merge table for `expected_merges` rules."""
+        """Pre-allocate the open-addressed explicit merge table for `expected_merges` rules.
+
+        No-ops if the merge table has already been allocated.
+        """
         if len(self.merge_ranks) == 0:
             self._init_or_grow_merges(expected_merges)
 
@@ -338,7 +351,11 @@ struct Vocab(Movable, Sized):
                 slot = (slot + 1) & mask
 
     def lookup(self, token_bytes: Span[UInt8, _]) -> Int:
-        """Look up `token_bytes` and return its token ID (rank), or -1 if absent."""
+        """Look up `token_bytes` and return its non-negative token ID (rank), or `-1` if absent.
+
+        Uses a direct 1-byte table for single bytes, rejects lengths exceeding
+        `max_token_len`, and hashes longer slices before delegating to `lookup_with_hash`.
+        """
         var tok_len = len(token_bytes)
         if tok_len == 1:
             return self.byte_to_id[Int(token_bytes[0])]

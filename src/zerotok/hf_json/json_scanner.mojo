@@ -18,14 +18,21 @@ def _hex_val(b: UInt8) raises -> UInt32:
 
 
 struct JsonScanner:
-    """Zero-copy cursor over a UTF-8 JSON byte buffer."""
+    """Zero-copy byte cursor over a UTF-8 JSON buffer.
+
+    Maintains `pos` as a monotonic byte index (`0 <= pos <= len(data)`), advancing
+    past ASCII whitespace, escape sequences (including UTF-16 surrogate pairs),
+    signed integers, booleans, and nested JSON values without heap-allocating a DOM.
+    """
 
     var pos: Int
 
     def __init__(out self, pos: Int = 0):
+        """Initialize a scanner positioned at byte offset `pos` (default `0`)."""
         self.pos = pos
 
     def skip_ws(mut self, data: Span[UInt8, _]):
+        """Advance `self.pos` past contiguous JSON whitespace (` `, `\\t`, `\\n`, `\\r`)."""
         var n = len(data)
         while self.pos < n:
             var b = data[self.pos]
@@ -35,6 +42,7 @@ struct JsonScanner:
                 break
 
     def expect_byte(mut self, data: Span[UInt8, _], expected: UInt8) raises:
+        """Skip whitespace and consume `expected`, or raise an `Error` on mismatch/EOF."""
         self.skip_ws(data)
         if self.pos >= len(data) or data[self.pos] != expected:
             raise Error(
@@ -45,6 +53,15 @@ struct JsonScanner:
     def parse_string_bytes(
         mut self, data: Span[UInt8, _], mut out: List[UInt8]
     ) raises:
+        """Decode a JSON string literal into `out` as UTF-8 bytes, clearing `out` first.
+
+        Handles standard escapes (`\\"`, `\\\\`, `\\/`, `\\b`, `\\f`, `\\n`, `\\r`, `\\t`) and
+        `\\uXXXX` escapes including UTF-16 surrogate pairs combined via `append_utf8_codepoint`.
+
+        Raises:
+            Error: If the opening/closing quote is missing, an escape is truncated or
+                unsupported, or a `\\uXXXX` sequence contains invalid hex digits.
+        """
         out.clear()
         self.expect_byte(data, UInt8(34))  # '"'
         var n = len(data)
@@ -106,6 +123,11 @@ struct JsonScanner:
         raise Error("Unterminated JSON string")
 
     def parse_int(mut self, data: Span[UInt8, _]) raises -> Int:
+        """Skip leading whitespace and parse an optionally signed base-10 JSON integer.
+
+        Raises:
+            Error: On unexpected EOF or when no ASCII digits follow optional `-`.
+        """
         self.skip_ws(data)
         var n = len(data)
         if self.pos >= n:
@@ -128,6 +150,11 @@ struct JsonScanner:
         return -val if neg else val
 
     def parse_bool(mut self, data: Span[UInt8, _]) raises -> Bool:
+        """Skip leading whitespace and parse a JSON `true` or `false` literal.
+
+        Raises:
+            Error: If the bytes at `self.pos` do not match `true` or `false`.
+        """
         self.skip_ws(data)
         var n = len(data)
         if (
@@ -152,6 +179,11 @@ struct JsonScanner:
         raise Error("Expected boolean at byte offset " + String(self.pos))
 
     def skip_string(mut self, data: Span[UInt8, _]) raises:
+        """Advance past a JSON string literal without allocating or decoding escapes.
+
+        Raises:
+            Error: If the string or a trailing backslash escape is unterminated.
+        """
         self.expect_byte(data, UInt8(34))
         var n = len(data)
         while self.pos < n:
@@ -166,6 +198,11 @@ struct JsonScanner:
         raise Error("Unterminated skipped JSON string")
 
     def skip_value(mut self, data: Span[UInt8, _]) raises:
+        """Skip one arbitrary JSON value (string, nested object/array, or primitive).
+
+        Raises:
+            Error: On unexpected EOF, malformed nested strings, or unterminated containers.
+        """
         self.skip_ws(data)
         var n = len(data)
         if self.pos >= n:

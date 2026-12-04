@@ -12,7 +12,13 @@ from .json_scanner import JsonScanner
 
 @fieldwise_init
 struct HfAddedToken(Copyable, Movable):
-    """Entry parsed from HuggingFace `tokenizer.json` `added_tokens` array."""
+    """Entry parsed from the HuggingFace `tokenizer.json` `added_tokens` array.
+
+    Attributes:
+        text: Unescaped UTF-8 token string.
+        id: Assigned non-negative vocabulary ID.
+        special: Whether the entry is marked as a special token in `tokenizer.json`.
+    """
 
     var text: String
     var id: Int
@@ -20,7 +26,11 @@ struct HfAddedToken(Copyable, Movable):
 
 
 struct HfTokenizerData(Movable):
-    """Parsed components needed to construct a `Tokenizer` from `tokenizer.json`."""
+    """Owned components parsed from HuggingFace `tokenizer.json` to build a `Tokenizer`.
+
+    Holds the populated `Vocab` (with explicit merge rules enabled), resolved
+    `PreTokenizerMode` constant, and extracted `added_tokens` list.
+    """
 
     var vocab: Vocab
     var pretokenizer_mode: Int
@@ -32,6 +42,7 @@ struct HfTokenizerData(Movable):
         pretokenizer_mode: Int,
         var added_tokens: List[HfAddedToken],
     ):
+        """Construct `HfTokenizerData` by taking ownership of `vocab` and `added_tokens`."""
         self.vocab = vocab^
         self.pretokenizer_mode = pretokenizer_mode
         self.added_tokens = added_tokens^
@@ -228,7 +239,17 @@ def parse_hf_tokenizer_parts(
     mut out_mode: Int,
     pretokenizer_mode: Int = -1,
 ) raises -> Vocab:
-    """Parse a HuggingFace `tokenizer.json` buffer into `Vocab`, `out_added`, and `out_mode`."""
+    """Parse a HuggingFace `tokenizer.json` buffer into `Vocab`, `out_added`, and `out_mode`.
+
+    Performs a two-pass zero-copy scan: extracts `added_tokens`, infers `out_mode`
+    from `pre_tokenizer` when `pretokenizer_mode < 0`, decodes ByteLevel vocab entries
+    (excluding special-token IDs), and populates explicit BPE merges. Clears `out_added`
+    on entry and sets `vocab.has_explicit_merges = True`.
+
+    Raises:
+        Error: On malformed JSON, missing `model` or `model.vocab`, unsupported model
+            types other than `"BPE"`, or duplicate vocabulary IDs/sequences.
+    """
     out_added.clear()
     var special_ids = Dict[Int, Bool]()
     var detected_mode = PreTokenizerMode.GPT2
@@ -324,7 +345,11 @@ def parse_hf_tokenizer_parts(
 def parse_hf_tokenizer_bytes(
     data: Span[UInt8, _], pretokenizer_mode: Int = -1
 ) raises -> HfTokenizerData:
-    """Parse a HuggingFace `tokenizer.json` UTF-8 buffer into `HfTokenizerData`."""
+    """Parse a HuggingFace `tokenizer.json` UTF-8 buffer into `HfTokenizerData`.
+
+    When `pretokenizer_mode < 0`, infers the pre-tokenizer mode from JSON metadata.
+    Raises an `Error` on malformed JSON or unsupported tokenizer schemas.
+    """
     var added = List[HfAddedToken]()
     var mode = PreTokenizerMode.GPT2
     var vocab = parse_hf_tokenizer_parts(data, added, mode, pretokenizer_mode)
@@ -334,7 +359,11 @@ def parse_hf_tokenizer_bytes(
 def parse_hf_tokenizer_file(
     path: StringSpan, pretokenizer_mode: Int = -1
 ) raises -> HfTokenizerData:
-    """Read and parse a HuggingFace `tokenizer.json` file from disk."""
+    """Read and parse a HuggingFace `tokenizer.json` file from disk into `HfTokenizerData`.
+
+    Raises:
+        Error: If opening/reading `path` fails or the JSON payload is invalid.
+    """
     with open(path, "r") as f:
         var raw = f.read_bytes()
         return parse_hf_tokenizer_bytes(raw[:], pretokenizer_mode)
@@ -346,7 +375,11 @@ def parse_hf_tokenizer_file_parts(
     mut out_mode: Int,
     pretokenizer_mode: Int = -1,
 ) raises -> Vocab:
-    """Read and parse a HuggingFace `tokenizer.json` file into `Vocab`, `out_added`, `out_mode`."""
+    """Read and parse `tokenizer.json` from `path` into `Vocab`, `out_added`, and `out_mode`.
+
+    Clears `out_added` before populating it. Raises an `Error` on file I/O failure,
+    malformed JSON, or unsupported model configuration.
+    """
     with open(path, "r") as f:
         var raw = f.read_bytes()
         return parse_hf_tokenizer_parts(

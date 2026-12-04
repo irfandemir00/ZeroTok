@@ -62,7 +62,11 @@ def decode_utf8_codepoint(data: Span[UInt8, _], pos: Int) -> Tuple[UInt32, Int]:
 
 
 def append_utf8_codepoint(cp: UInt32, mut out: List[UInt8]):
-    """Encode Unicode codepoint `cp` as UTF-8 and append to `out`."""
+    """Encode Unicode scalar value `cp` as 1..4 UTF-8 bytes and append to `out`.
+
+    Precondition: `cp <= 0x10FFFF` (and outside surrogate range `0xD800..0xDFFF`
+    for valid UTF-8 output).
+    """
     if cp < 0x80:
         out.append(UInt8(cp))
     elif cp < 0x800:

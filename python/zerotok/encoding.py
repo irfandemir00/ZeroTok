@@ -20,18 +20,23 @@ class Encoding:
     """
 
     def __init__(self, inner: _zerotok.PyTokenizer, name: str = "custom") -> None:
-        """Initialize an `Encoding` wrapping a compiled `_zerotok.PyTokenizer` instance."""
+        """Initialize an `Encoding` wrapping a compiled `_zerotok.PyTokenizer` instance.
+
+        Args:
+            inner: Native Mojo-backed `_zerotok.PyTokenizer` handle.
+            name: Human-readable encoding label stored on `self.name`.
+        """
         self._inner = inner
         self.name = name
 
     @property
     def n_vocab(self) -> int:
-        """Return total vocabulary size including registered special tokens."""
+        """Return total vocabulary size (base tokens plus registered special tokens)."""
         return int(self._inner.vocab_size())
 
     @property
     def vocab_size(self) -> int:
-        """Return total vocabulary size including registered special tokens."""
+        """Return total vocabulary size (base tokens plus registered special tokens); alias for `n_vocab`."""
         return int(self._inner.vocab_size())
 
     def encode_ordinary(self, text: str) -> list[int]:
@@ -195,7 +200,7 @@ class Encoding:
         return self._inner.decode_batch(token_batches)
 
     def streaming_decoder(self) -> StreamingDecoder:
-        """Create a new UTF-8 boundary-safe `StreamingDecoder` bound to this encoding."""
+        """Create an independent UTF-8 boundary-safe `StreamingDecoder` bound to this encoding."""
         return StreamingDecoder(self)
 
     def add_special_token(self, token: str, token_id: int) -> None:
@@ -208,21 +213,37 @@ class Encoding:
         self._inner.add_special_token(token, int(token_id))
 
     def add_cl100k_special_tokens(self) -> None:
-        """Register standard `cl100k_base` special tokens (`<|endoftext|>`, FIM, `<|endofprompt|>`)."""
+        """Register standard `cl100k_base` special tokens (`<|endoftext|>`, FIM, `<|endofprompt|>`).
+
+        Raises:
+            RuntimeError: If any special token conflicts or concurrent encoding is active.
+        """
         self._inner.add_cl100k_special_tokens()
 
     def add_o200k_special_tokens(self) -> None:
-        """Register standard `o200k_base` special tokens (`<|endoftext|>`, `<|endofprompt|>`)."""
+        """Register standard `o200k_base` special tokens (`<|endoftext|>`, `<|endofprompt|>`).
+
+        Raises:
+            RuntimeError: If any special token conflicts or concurrent encoding is active.
+        """
         self._inner.add_o200k_special_tokens()
 
     def add_gpt2_special_tokens(self) -> None:
-        """Register standard GPT-2 (`r50k_base`/`p50k_base`) `<|endoftext|>` special token."""
+        """Register standard GPT-2 (`r50k_base`/`p50k_base`) `<|endoftext|>` special token.
+
+        Raises:
+            RuntimeError: If the token conflicts or concurrent encoding is active.
+        """
         self._inner.add_gpt2_special_tokens()
 
     def add_llama3_special_tokens(self) -> None:
-        """Register standard Llama 3 special tokens (`<|begin_of_text|>`, headers, `<|eot_id|>`)."""
+        """Register standard Llama 3 special tokens (`<|begin_of_text|>`, headers, `<|eot_id|>`).
+
+        Raises:
+            RuntimeError: If any special token conflicts or concurrent encoding is active.
+        """
         self._inner.add_llama3_special_tokens()
 
     def __repr__(self) -> str:
-        """Return a concise diagnostic representation of this encoding."""
+        """Return a diagnostic representation (`<zerotok.Encoding name n_vocab=...>`)."""
         return f"<zerotok.Encoding {self.name!r} n_vocab={self.n_vocab}>"

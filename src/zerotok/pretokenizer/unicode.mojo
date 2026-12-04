@@ -4,26 +4,34 @@
 
 
 def ascii_lower(b: UInt8) -> UInt8:
+    """Convert an uppercase ASCII letter (`'A'..'Z'`) to lowercase; return other bytes unchanged."""
     if b >= 65 and b <= 90:
         return b + 32
     return b
 
 
 def is_ascii_letter(b: UInt8) -> Bool:
+    """Return True if `b` is an ASCII letter (`'A'..'Z'` or `'a'..'z'`)."""
     return (b >= 65 and b <= 90) or (b >= 97 and b <= 122)
 
 
 def is_ascii_digit(b: UInt8) -> Bool:
+    """Return True if `b` is an ASCII decimal digit (`'0'..'9'`)."""
     return b >= 48 and b <= 57
 
 
 def is_ascii_ws(b: UInt8) -> Bool:
+    """Return True if `b` is ASCII whitespace (`\\t`, `\\n`, `\\v`, `\\f`, `\\r`, or `' '`)."""
     # ASCII whitespace: \t (9), \n (10), \v (11), \f (12), \r (13), ' ' (32)
     return (b >= 9 and b <= 13) or b == 32
 
 
 def is_unicode_letter(cp: UInt32) -> Bool:
-    """Classify Unicode letter ranges (`\\p{L}`): fast ASCII + Latin/Greek/Cyrillic/CJK/etc."""
+    """Classify Unicode letter ranges (`\\p{L}`) for regex-equivalent pre-tokenization.
+
+    Uses an ASCII fast path and covers Latin-1/Extended, Greek, Cyrillic, Armenian,
+    Hebrew, Arabic, Japanese Kana/Bopomofo, CJK Unified Ideographs, and Hangul.
+    """
     if cp < 0x80:
         return (cp >= 65 and cp <= 90) or (cp >= 97 and cp <= 122)
 
@@ -67,7 +75,10 @@ def is_unicode_letter(cp: UInt32) -> Bool:
 
 
 def is_unicode_upper(cp: UInt32) -> Bool:
-    """Classify uppercase/titlecase letters (`\\p{Lu}|\\p{Lt}`)."""
+    """Classify Unicode uppercase and titlecase letters (`\\p{Lu}|\\p{Lt}`) for `o200k` runs.
+
+    Covers ASCII, Latin-1/Extended, Greek, and Cyrillic uppercase codepoints.
+    """
     if cp < 0x80:
         return cp >= 65 and cp <= 90
     if cp >= 0x00C0 and cp <= 0x00DE:
@@ -92,7 +103,10 @@ def is_unicode_upper(cp: UInt32) -> Bool:
 
 
 def is_unicode_lower(cp: UInt32) -> Bool:
-    """Classify lowercase letters (`\\p{Ll}`)."""
+    """Classify Unicode lowercase letters (`\\p{Ll}`) for `o200k` case-splitting.
+
+    Covers ASCII, Latin-1/Extended (excluding `÷`), Greek, and Cyrillic lowercase ranges.
+    """
     if cp < 0x80:
         return cp >= 97 and cp <= 122
     if cp >= 0x00DF and cp <= 0x00FF:
@@ -117,7 +131,10 @@ def is_unicode_lower(cp: UInt32) -> Bool:
 
 
 def is_unicode_other_letter_or_mark(cp: UInt32) -> Bool:
-    """Classify caseless/modifier letters and combining marks (`\\p{Lm}|\\p{Lo}|\\p{M}`)."""
+    """Classify modifier/caseless letters and combining marks (`\\p{Lm}|\\p{Lo}|\\p{M}`).
+
+    Covers combining diacritics, Hebrew, Arabic, Kana, Bopomofo, CJK, and Hangul blocks.
+    """
     if cp < 0x80:
         return False
     # Modifier letters & combining marks
@@ -145,17 +162,17 @@ def is_unicode_other_letter_or_mark(cp: UInt32) -> Bool:
 
 
 def is_o200k_u(cp: UInt32) -> Bool:
-    """True if codepoint is in `[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]`."""
+    """Return True if `cp` matches the `o200k` upper/other/mark class (`[\\p{Lu}\\p{Lt}\\p{Lm}\\p{Lo}\\p{M}]`)."""
     return is_unicode_upper(cp) or is_unicode_other_letter_or_mark(cp)
 
 
 def is_o200k_l(cp: UInt32) -> Bool:
-    """True if codepoint is in `[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}]`."""
+    """Return True if `cp` matches the `o200k` lower/other/mark class (`[\\p{Ll}\\p{Lm}\\p{Lo}\\p{M}]`)."""
     return is_unicode_lower(cp) or is_unicode_other_letter_or_mark(cp)
 
 
 def is_unicode_number(cp: UInt32) -> Bool:
-    """Classify Unicode numeric characters (`\\p{N}`)."""
+    """Classify Unicode numeric characters (`\\p{N}`) including ASCII, superscripts, fractions, and Indic/fullwidth digits."""
     if cp < 0x80:
         return cp >= 48 and cp <= 57
     # Superscripts ², ³, ¹ and vulgar fractions ¼ ½ ¾
@@ -175,7 +192,7 @@ def is_unicode_number(cp: UInt32) -> Bool:
 
 
 def is_unicode_whitespace(cp: UInt32) -> Bool:
-    """Classify Unicode whitespace (`\\s`)."""
+    """Classify Unicode whitespace (`\\s`) including ASCII, NEL/NBSP, Unicode spaces (`U+2000..U+200A`), and ideographic space."""
     if cp < 0x80:
         return (cp >= 9 and cp <= 13) or cp == 32
     if cp == 0x0085 or cp == 0x00A0 or cp == 0x1680:

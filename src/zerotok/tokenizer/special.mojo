@@ -129,7 +129,11 @@ def register_cl100k_special_tokens(
     mut special_tokens: List[SpecialTokenEntry],
     mut special_id_to_idx: Dict[Int, Int],
 ) raises -> Int:
-    """Register standard `cl100k_base` special tokens and return updated common first byte."""
+    """Register standard `cl100k_base` special tokens (`100257..100260`, `100276`).
+
+    Returns the updated common first byte across all registered special tokens (`-1` if
+    they differ), or raises an `Error` on duplicate IDs or token strings.
+    """
     _ = register_special_token(vocab, special_tokens, special_id_to_idx, "<|endoftext|>", 100257)
     _ = register_special_token(vocab, special_tokens, special_id_to_idx, "<|fim_prefix|>", 100258)
     _ = register_special_token(vocab, special_tokens, special_id_to_idx, "<|fim_middle|>", 100259)
@@ -144,7 +148,10 @@ def register_o200k_special_tokens(
     mut special_tokens: List[SpecialTokenEntry],
     mut special_id_to_idx: Dict[Int, Int],
 ) raises -> Int:
-    """Register standard `o200k_base` special tokens and return updated common first byte."""
+    """Register standard `o200k_base` special tokens (`199999`, `200018`).
+
+    Returns the updated common first byte, or raises an `Error` on duplicate IDs or text.
+    """
     _ = register_special_token(vocab, special_tokens, special_id_to_idx, "<|endoftext|>", 199999)
     return register_special_token(
         vocab, special_tokens, special_id_to_idx, "<|endofprompt|>", 200018
@@ -156,7 +163,10 @@ def register_gpt2_special_tokens(
     mut special_tokens: List[SpecialTokenEntry],
     mut special_id_to_idx: Dict[Int, Int],
 ) raises -> Int:
-    """Register standard GPT-2 / `r50k_base` / `p50k_base` special tokens."""
+    """Register standard GPT-2 / `r50k_base` / `p50k_base` `<|endoftext|>` (`50256`).
+
+    Returns the updated common first byte, or raises an `Error` on duplicate IDs or text.
+    """
     return register_special_token(
         vocab, special_tokens, special_id_to_idx, "<|endoftext|>", 50256
     )
@@ -167,7 +177,10 @@ def register_p50k_edit_special_tokens(
     mut special_tokens: List[SpecialTokenEntry],
     mut special_id_to_idx: Dict[Int, Int],
 ) raises -> Int:
-    """Register standard `p50k_edit` special tokens and return updated common first byte."""
+    """Register standard `p50k_edit` special tokens (`50256`, `50281..50283`).
+
+    Returns the updated common first byte, or raises an `Error` on duplicate IDs or text.
+    """
     _ = register_special_token(vocab, special_tokens, special_id_to_idx, "<|endoftext|>", 50256)
     _ = register_special_token(vocab, special_tokens, special_id_to_idx, "<|fim_prefix|>", 50281)
     _ = register_special_token(vocab, special_tokens, special_id_to_idx, "<|fim_middle|>", 50282)
@@ -181,7 +194,10 @@ def register_llama3_special_tokens(
     mut special_tokens: List[SpecialTokenEntry],
     mut special_id_to_idx: Dict[Int, Int],
 ) raises -> Int:
-    """Register standard Llama 3 special tokens and return updated common first byte."""
+    """Register standard Llama 3 special tokens (`128000..128001`, `128004`, `128006..128010`).
+
+    Returns the updated common first byte, or raises an `Error` on duplicate IDs or text.
+    """
     _ = register_special_token(vocab, special_tokens, special_id_to_idx, "<|begin_of_text|>", 128000)
     _ = register_special_token(vocab, special_tokens, special_id_to_idx, "<|end_of_text|>", 128001)
     _ = register_special_token(

@@ -66,6 +66,12 @@ struct BpeScratch(Movable):
     var cache_generation: Int32
 
     def __init__(out self):
+        """Pre-allocate short-chunk, linked-list, min-heap, and chunk-cache buffers.
+
+        Reserves initial capacities for short-chunk (`HYBRID_THRESHOLD + 4`) and
+        long-chunk (`256`) worklists, allocates `CHUNK_CACHE_SIZE` zero-stamped
+        `CacheSlot` entries, and initializes `cache_generation` to `1`.
+        """
         self.parts_pos = List[Int](capacity=HYBRID_THRESHOLD + 4)
         self.parts_rank = List[Int](capacity=HYBRID_THRESHOLD + 4)
         self.exp_tok_ids = List[Int](capacity=HYBRID_THRESHOLD + 4)

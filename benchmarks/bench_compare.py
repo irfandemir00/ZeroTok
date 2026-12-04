@@ -27,6 +27,7 @@ sys.path.insert(0, str(ROOT / "python"))
 
 
 def build_real_corpus(target_bytes: int = 1_000_000) -> str:
+    """Assemble a non-repeating multi-domain benchmark corpus of at least `target_bytes` UTF-8 bytes."""
     sources = [
         "README.md",
         "src/zerotok/tokenizer/core.mojo",
@@ -89,6 +90,7 @@ def build_real_corpus(target_bytes: int = 1_000_000) -> str:
 
 
 def run_mojo_bench(vocab_path: Path, mode: str, corpus_path: Path) -> dict[str, float]:
+    """Run `benchmarks/bench_zerotok.mojo` via Pixi and parse throughput and load metrics."""
     proc = subprocess.run(
         [
             "pixi",
@@ -122,6 +124,7 @@ def run_mojo_bench(vocab_path: Path, mode: str, corpus_path: Path) -> dict[str, 
 
 
 def run_python_zerotok_bench(vocab_path: Path, mode: str, corpus: str, iters: int = 10) -> tuple[dict[str, float], list[int]]:
+    """Benchmark ZeroTok Python bindings and return `(metrics_dict, reference_token_ids)`."""
     import zerotok
 
     t0 = time.perf_counter()
@@ -180,6 +183,7 @@ def run_python_zerotok_bench(vocab_path: Path, mode: str, corpus: str, iters: in
 def run_tiktoken_bench_and_verify(
     encoding_name: str, corpus_path: Path, expected_ids: list[int], iters: int = 10
 ) -> dict[str, float | bool]:
+    """Benchmark `tiktoken` in an isolated `uv` environment and verify exact token ID parity."""
     script = """
 import json, sys, time
 from pathlib import Path
@@ -269,6 +273,7 @@ print(json.dumps({
 
 
 def verify_hf_tokenizers_match() -> dict[str, object]:
+    """Verify `zerotok.from_hf_json` against HuggingFace `tokenizers` on the mini fixture."""
     import zerotok
 
     fixture = ROOT / "tests" / "fixtures" / "mini_hf_tokenizer.json"
@@ -326,6 +331,7 @@ print(json.dumps([tok.encode(s, add_special_tokens=True).ids for s in samples]))
 
 
 def main() -> int:
+    """Run HF parity checks and head-to-head `cl100k_base`/`o200k_base` benchmarks, printing JSON."""
     cl_path = ROOT / "data" / "cl100k_base.tiktoken"
     o2_path = ROOT / "data" / "o200k_base.tiktoken"
     if not cl_path.exists() or not o2_path.exists():

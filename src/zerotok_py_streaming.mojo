@@ -11,7 +11,11 @@ from zerotok_py_tokenizer import PyTokenizer
 
 
 struct PyStreamingDecoder(Movable, Writable):
-    """Python-exposed wrapper around Mojo `StreamingDecoder` for UTF-8 boundary-safe decoding."""
+    """Python-exposed wrapper around Mojo `StreamingDecoder` for UTF-8 boundary-safe decoding.
+
+    Caches `builtins.list`/`builtins.tuple` type objects and a reusable `ids_buf` to
+    avoid repeated allocations across `push_many` calls.
+    """
 
     var dec: StreamingDecoder
     var ids_buf: List[Int]
@@ -19,7 +23,7 @@ struct PyStreamingDecoder(Movable, Writable):
     var tuple_type: PythonObject
 
     def __init__(out self) raises:
-        """Construct an empty `PyStreamingDecoder`."""
+        """Construct an empty `PyStreamingDecoder` with a 64-entry ID scratch buffer."""
         self.dec = StreamingDecoder()
         self.ids_buf = List[Int](capacity=64)
         var builtins = Python.import_module("builtins")
@@ -27,18 +31,18 @@ struct PyStreamingDecoder(Movable, Writable):
         self.tuple_type = builtins.tuple
 
     def write_to(self, mut writer: Some[Writer]):
-        """Format a concise summary string for `str()` and debugging."""
+        """Format a concise summary (`<zerotok.PyStreamingDecoder pending=N>`) into `writer`."""
         writer.write("<zerotok.PyStreamingDecoder pending=", len(self.dec.pending), ">")
 
     def write_repr_to(self, mut writer: Some[Writer]):
-        """Format Python `repr()` output."""
+        """Format Python `repr()` output by delegating to `write_to`."""
         self.write_to(writer)
 
     @staticmethod
     def py_init(
         out self: Self, args: PythonObject, kwargs: PythonObject
     ) raises:
-        """Initialize `PyStreamingDecoder` from Python."""
+        """CPython `__init__` adapter constructing an empty `PyStreamingDecoder`."""
         self = Self()
 
     @staticmethod
@@ -47,7 +51,12 @@ struct PyStreamingDecoder(Movable, Writable):
         tok_obj: PythonObject,
         id_obj: PythonObject,
     ) raises -> PythonObject:
-        """Append one token ID and emit newly completed UTF-8 text."""
+        """Append one token ID using `tok_obj` (`PyTokenizer`) and return completed UTF-8 `str`.
+
+        Raises:
+            Error: If `tok_obj` is not a `PyTokenizer`, `id_obj` is not an `int`, or
+                the token ID is negative or unknown.
+        """
         var tok_ptr = tok_obj.downcast_value_ptr[PyTokenizer]()
         var tid = Int(py=id_obj)
         return str_to_py_str(self_ptr[].dec.push(tok_ptr[].tok, tid))
@@ -58,7 +67,11 @@ struct PyStreamingDecoder(Movable, Writable):
         tok_obj: PythonObject,
         ids_obj: PythonObject,
     ) raises -> PythonObject:
-        """Append a sequence of token IDs and emit newly completed UTF-8 text."""
+        """Append a Python sequence of token IDs and return newly completed UTF-8 `str`.
+
+        Raises:
+            Error: If `tok_obj` is not a `PyTokenizer` or `ids_obj` contains invalid/unknown IDs.
+        """
         var tok_ptr = tok_obj.downcast_value_ptr[PyTokenizer]()
         py_seq_to_ids_fast(
             ids_obj,
@@ -74,14 +87,14 @@ struct PyStreamingDecoder(Movable, Writable):
     def flush(
         self_ptr: Pointer[Self, MutUnsafeAnyOrigin]
     ) raises -> PythonObject:
-        """Flush buffered incomplete UTF-8 bytes at end-of-stream."""
+        """Flush buffered incomplete UTF-8 bytes as `str` (replacing truncated bytes with `U+FFFD`)."""
         return str_to_py_str(self_ptr[].dec.flush())
 
     @staticmethod
     def reset(
         self_ptr: Pointer[Self, MutUnsafeAnyOrigin]
     ) raises -> PythonObject:
-        """Clear any buffered incomplete UTF-8 bytes."""
+        """Discard any buffered incomplete UTF-8 bytes and return `None`."""
         self_ptr[].dec.reset()
         return Python.none()
 
@@ -89,5 +102,5 @@ struct PyStreamingDecoder(Movable, Writable):
     def has_pending(
         self_ptr: Pointer[Self, MutUnsafeAnyOrigin]
     ) raises -> PythonObject:
-        """Return True if incomplete UTF-8 bytes are currently buffered."""
+        """Return Python `True` if incomplete UTF-8 bytes are buffered, else `False`."""
         return PythonObject(self_ptr[].dec.has_pending())

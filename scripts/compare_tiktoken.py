@@ -27,6 +27,10 @@ SAMPLES = [
 
 
 def verify_mojo_cli(cl_path: Path, o2_path: Path, enc_cl, enc_o2) -> int:
+    """Run `scripts/dump_tokens.mojo` and compare `cl100k`/`o200k` outputs against `tiktoken`.
+
+    Returns the count of mismatched sample strings.
+    """
     proc = subprocess.run(
         [
             "pixi",
@@ -68,6 +72,10 @@ def verify_mojo_cli(cl_path: Path, o2_path: Path, enc_cl, enc_o2) -> int:
 
 
 def verify_python_binding(cl_path: Path, o2_path: Path, enc_cl, enc_o2) -> int:
+    """Compare Python `zerotok` encode, count, offsets, and streaming outputs against `tiktoken`.
+
+    Skips gracefully returning `0` if the compiled `_zerotok` extension is unavailable.
+    """
     sys.path.insert(0, str(ROOT / "python"))
     try:
         import zerotok
@@ -97,6 +105,7 @@ def verify_python_binding(cl_path: Path, o2_path: Path, enc_cl, enc_o2) -> int:
 
 
 def main() -> int:
+    """Execute Mojo CLI and Python binding verification against `tiktoken`, returning exit code."""
     cl_path = ROOT / "data" / "cl100k_base.tiktoken"
     o2_path = ROOT / "data" / "o200k_base.tiktoken"
     if not cl_path.exists() or not o2_path.exists():

@@ -84,7 +84,11 @@ def ids_to_py_list_cached(
 def batches_to_py_lists(
     batches: List[List[Int]], pylong_cache: PythonObject
 ) raises -> PythonObject:
-    """Convert a batch of Mojo token ID lists into a Python `list[list[int]]`."""
+    """Convert a batch of Mojo token ID lists into a Python `list[list[int]]`.
+
+    Uses `pylong_cache` for small token IDs and decrements partially built Python
+    list references before re-raising on allocation failure.
+    """
     var py = Python()
     ref cpy = py.cpython()
     var n = len(batches)
@@ -113,7 +117,11 @@ def batches_to_py_lists(
 def offsets_to_py_list(
     offs: List[TokenOffset], pylong_cache: PythonObject
 ) raises -> PythonObject:
-    """Convert Mojo `TokenOffset` items into a Python `list[tuple[int, int, int]]`."""
+    """Convert Mojo `TokenOffset` items into a Python `list[tuple[int, int, int]]`.
+
+    Uses `pylong_cache` for token IDs and cleans up partially constructed tuple and
+    list references if any CPython allocation fails.
+    """
     var py = Python()
     ref cpy = py.cpython()
     var n = len(offs)
@@ -147,7 +155,11 @@ def offsets_to_py_list(
 
 
 def strings_to_py_list(texts: List[String]) raises -> PythonObject:
-    """Convert a list of Mojo UTF-8 strings into a Python `list[str]`."""
+    """Convert a list of Mojo UTF-8 strings into an owned Python `list[str]`.
+
+    Decrements the outer list and raises an `Error` if any Python `str` or list
+    allocation fails.
+    """
     var py = Python()
     ref cpy = py.cpython()
     var n = len(texts)
@@ -167,7 +179,7 @@ def strings_to_py_list(texts: List[String]) raises -> PythonObject:
 
 @always_inline
 def bytes_to_py_bytes(data: Span[UInt8, _]) raises -> PythonObject:
-    """Create a Python `bytes` object directly from a Mojo byte span."""
+    """Create an owned Python `bytes` object directly from a Mojo byte span, or raise on OOM."""
     var py = Python()
     ref cpy = py.cpython()
     var fn_bytes = cpy.lib.get_function[PyObjectPtr]("PyBytes_FromStringAndSize")
@@ -179,7 +191,7 @@ def bytes_to_py_bytes(data: Span[UInt8, _]) raises -> PythonObject:
 
 @always_inline
 def str_to_py_str(text: String) raises -> PythonObject:
-    """Create a Python `str` object directly from a UTF-8 Mojo `String`."""
+    """Create an owned Python `str` object from a valid UTF-8 Mojo `String`, or raise on OOM."""
     var py = Python()
     ref cpy = py.cpython()
     var bs = text.as_bytes()
@@ -256,14 +268,22 @@ def py_seq_to_ids_fast(
     tuple_type: PythonObject,
     mut out: List[Int],
 ) raises:
-    """Populate `out` with integer token IDs from a `PythonObject` sequence."""
+    """Populate `out` with integer token IDs from `seq_obj` (clearing `out` first).
+
+    Delegates to `py_seq_to_ids_ptr` using direct CPython indexing for `list`/`tuple`.
+    Raises an `Error` if length query fails or any item is not an integer.
+    """
     py_seq_to_ids_ptr(seq_obj._obj_ptr, list_type, tuple_type, out)
 
 
 def py_strs_to_mojo_list(
     texts_obj: PythonObject, list_type: PythonObject
 ) raises -> List[String]:
-    """Convert a Python sequence of `str` objects into an owned `List[String]`."""
+    """Convert a Python sequence of `str` objects into an owned `List[String]`.
+
+    Uses `PyUnicode_AsUTF8AndSize` fast paths when `texts_obj` is an exact `list`,
+    falling back to `String(py=...)` otherwise. Raises an `Error` on non-string items.
+    """
     var py = Python()
     ref cpy = py.cpython()
     var fn_isinstance = cpy.lib.get_function[Int32]("PyObject_IsInstance")
@@ -303,7 +323,11 @@ def py_batches_to_mojo_lists(
     list_type: PythonObject,
     tuple_type: PythonObject,
 ) raises -> List[List[Int]]:
-    """Convert a Python sequence of integer sequences into `List[List[Int]]`."""
+    """Convert a Python sequence of integer sequences into `List[List[Int]]`.
+
+    Uses fast CPython `list`/`tuple` extraction when possible and raises an `Error`
+    if any nested sequence or element has an invalid type.
+    """
     var py = Python()
     ref cpy = py.cpython()
     var fn_isinstance = cpy.lib.get_function[Int32]("PyObject_IsInstance")

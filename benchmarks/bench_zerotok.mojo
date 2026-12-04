@@ -135,6 +135,7 @@ def _format_f64(val: Float64) -> String:
 
 
 def main() raises:
+    """Run ZeroTok Mojo throughput benchmarks for load, encode, count, batch, and decode paths."""
     var args = argv()
     var tiktoken_path = String("tests/fixtures/mini.tiktoken")
     if len(args) > 1:

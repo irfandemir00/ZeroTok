@@ -25,7 +25,11 @@ def _gpt2_codepoint_to_byte(cp: UInt32) -> Int:
 
 
 def decode_gpt2_bytelevel(utf8_bytes: Span[UInt8, _], mut out: List[UInt8]):
-    """Decode a HuggingFace ByteLevel BPE token string into raw token bytes."""
+    """Decode a HuggingFace ByteLevel BPE token string into raw token bytes.
+
+    Clears `out`, maps GPT-2 ByteLevel Unicode codepoints back to their original
+    `0..255` byte values, and copies any unmapped UTF-8 bytes verbatim.
+    """
     out.clear()
     var n = len(utf8_bytes)
     var pos = 0

@@ -39,7 +39,7 @@ struct PyTokenizer(Movable, Writable):
     var tuple_type: PythonObject
 
     def __init__(out self, var tok: Tokenizer) raises:
-        """Initialize `PyTokenizer`, pre-populating the small-integer `PyLong` cache."""
+        """Initialize `PyTokenizer` from `tok`, pre-populating the `PYLONG_CACHE_SIZE` `PyLong` cache."""
         self.tok = tok^
         self.ctx = EncodeContext()
         self.out_buf = List[Int](capacity=256)
@@ -63,18 +63,18 @@ struct PyTokenizer(Movable, Writable):
         self.tuple_type = builtins.tuple
 
     def write_to(self, mut writer: Some[Writer]):
-        """Format a concise summary string for `str()` and debugging."""
+        """Format `<zerotok.PyTokenizer vocab_size=N>` into `writer` for `str()` and debugging."""
         writer.write("<zerotok.PyTokenizer vocab_size=", self.tok.vocab_size(), ">")
 
     def write_repr_to(self, mut writer: Some[Writer]):
-        """Format Python `repr()` output."""
+        """Format Python `repr()` output by delegating to `write_to`."""
         self.write_to(writer)
 
     @staticmethod
     def py_init(
         out self: Self, args: PythonObject, kwargs: PythonObject
     ) raises:
-        """Construct a `PyTokenizer` from tagged constructor arguments."""
+        """Construct `PyTokenizer` from tagged args (`tiktoken_file`, `hf_json`, `pretrained`, `for_model`); raises on bad args."""
         var argc = len(args)
         if argc < 1:
             raise Error("PyTokenizer requires a constructor kind argument")
@@ -112,7 +112,7 @@ struct PyTokenizer(Movable, Writable):
     def vocab_size(
         self_ptr: Pointer[Self, MutUnsafeAnyOrigin]
     ) raises -> PythonObject:
-        """Return total vocabulary size (base + registered special tokens)."""
+        """Return total vocabulary size (base tokens plus registered special tokens) as Python `int`."""
         return PythonObject(self_ptr[].tok.vocab_size())
 
     @staticmethod
@@ -130,7 +130,7 @@ struct PyTokenizer(Movable, Writable):
         text_obj: PythonObject,
         id_obj: PythonObject,
     ) raises -> PythonObject:
-        """Register a custom special token string and token ID."""
+        """Register a custom special token string and ID; raises `Error` if `in_use` is True or on invalid/duplicate IDs."""
         Self._ensure_not_in_use(self_ptr)
         var text = String(py=text_obj)
         var tid = Int(py=id_obj)
@@ -141,7 +141,7 @@ struct PyTokenizer(Movable, Writable):
     def add_cl100k_special_tokens(
         self_ptr: Pointer[Self, MutUnsafeAnyOrigin]
     ) raises -> PythonObject:
-        """Register standard `cl100k_base` special tokens."""
+        """Register standard `cl100k_base` special tokens; raises `Error` if active or on token conflicts."""
         Self._ensure_not_in_use(self_ptr)
         self_ptr[].tok.add_cl100k_special_tokens()
         return Python.none()
@@ -150,7 +150,7 @@ struct PyTokenizer(Movable, Writable):
     def add_o200k_special_tokens(
         self_ptr: Pointer[Self, MutUnsafeAnyOrigin]
     ) raises -> PythonObject:
-        """Register standard `o200k_base` special tokens."""
+        """Register standard `o200k_base` special tokens; raises `Error` if active or on token conflicts."""
         Self._ensure_not_in_use(self_ptr)
         self_ptr[].tok.add_o200k_special_tokens()
         return Python.none()
@@ -159,7 +159,7 @@ struct PyTokenizer(Movable, Writable):
     def add_gpt2_special_tokens(
         self_ptr: Pointer[Self, MutUnsafeAnyOrigin]
     ) raises -> PythonObject:
-        """Register standard GPT-2 special tokens."""
+        """Register standard GPT-2 special tokens; raises `Error` if active or on token conflicts."""
         Self._ensure_not_in_use(self_ptr)
         self_ptr[].tok.add_gpt2_special_tokens()
         return Python.none()
@@ -168,7 +168,7 @@ struct PyTokenizer(Movable, Writable):
     def add_llama3_special_tokens(
         self_ptr: Pointer[Self, MutUnsafeAnyOrigin]
     ) raises -> PythonObject:
-        """Register standard Llama 3 special tokens."""
+        """Register standard Llama 3 special tokens; raises `Error` if active or on token conflicts."""
         Self._ensure_not_in_use(self_ptr)
         self_ptr[].tok.add_llama3_special_tokens()
         return Python.none()
@@ -217,7 +217,7 @@ struct PyTokenizer(Movable, Writable):
     def encode_ordinary(
         self_ptr: Pointer[Self, MutUnsafeAnyOrigin], text_obj: PythonObject
     ) raises -> PythonObject:
-        """Encode `text_obj` ignoring special tokens, releasing the GIL during Mojo BPE."""
+        """Encode `text_obj` ignoring special tokens, releasing the GIL during BPE and returning Python `list[int]`."""
         var py = Python()
         ref cpy = py.cpython()
         var fn_utf8 = cpy.lib.get_function[Pointer[UInt8, ImmUnsafeAnyOrigin]](
@@ -298,7 +298,7 @@ struct PyTokenizer(Movable, Writable):
         text_obj: PythonObject,
         allow_special_obj: PythonObject,
     ) raises -> PythonObject:
-        """Encode `text_obj` with special-token control, releasing the GIL during Mojo BPE."""
+        """Encode `text_obj` with special-token control (`allow_special_obj`), releasing the GIL; raises on disallowed specials."""
         var allow_special = Bool(py=allow_special_obj)
         var py = Python()
         ref cpy = py.cpython()
@@ -346,7 +346,7 @@ struct PyTokenizer(Movable, Writable):
     def count_tokens_ordinary(
         self_ptr: Pointer[Self, MutUnsafeAnyOrigin], text_obj: PythonObject
     ) raises -> PythonObject:
-        """Count tokens in `text_obj` (ignoring special tokens) without allocating a token list."""
+        """Count tokens in `text_obj` (ignoring special tokens) with the GIL released and no output list allocation."""
         var py = Python()
         ref cpy = py.cpython()
         var fn_utf8 = cpy.lib.get_function[Pointer[UInt8, ImmUnsafeAnyOrigin]](
@@ -413,7 +413,7 @@ struct PyTokenizer(Movable, Writable):
         text_obj: PythonObject,
         allow_special_obj: PythonObject,
     ) raises -> PythonObject:
-        """Count tokens in `text_obj` with special-token checking without list allocation."""
+        """Count tokens in `text_obj` with special-token checking and GIL release; raises on disallowed specials."""
         var allow_special = Bool(py=allow_special_obj)
         var py = Python()
         ref cpy = py.cpython()
@@ -481,7 +481,7 @@ struct PyTokenizer(Movable, Writable):
         text_obj: PythonObject,
         allow_special_obj: PythonObject,
     ) raises -> PythonObject:
-        """Encode `text_obj` into `(token_id, utf8_byte_start, utf8_byte_end)` tuples."""
+        """Encode `text_obj` into `(token_id, utf8_byte_start, utf8_byte_end)` tuples with GIL release; raises on disallowed specials."""
         var allow_special = Bool(py=allow_special_obj)
         var py = Python()
         ref cpy = py.cpython()
@@ -503,7 +503,7 @@ struct PyTokenizer(Movable, Writable):
         self_ptr: Pointer[Self, MutUnsafeAnyOrigin],
         texts_obj: PythonObject,
     ) raises -> PythonObject:
-        """Encode a sequence of Python strings in parallel ignoring special tokens."""
+        """Encode a sequence of Python strings in parallel with GIL release, ignoring special tokens."""
         var texts = py_strs_to_mojo_list(texts_obj, self_ptr[].list_type)
         var py = Python()
         ref cpy = py.cpython()
@@ -523,7 +523,7 @@ struct PyTokenizer(Movable, Writable):
         texts_obj: PythonObject,
         allow_special_obj: PythonObject,
     ) raises -> PythonObject:
-        """Encode a sequence of Python strings in parallel with special-token support."""
+        """Encode a sequence of Python strings in parallel with special-token checking and GIL release; raises on disallowed specials."""
         var allow_special = Bool(py=allow_special_obj)
         var texts = py_strs_to_mojo_list(texts_obj, self_ptr[].list_type)
         var py = Python()
@@ -551,7 +551,7 @@ struct PyTokenizer(Movable, Writable):
     def decode(
         self_ptr: Pointer[Self, MutUnsafeAnyOrigin], tokens_obj: PythonObject
     ) raises -> PythonObject:
-        """Decode a Python sequence of token IDs into a UTF-8 Python `str`."""
+        """Decode a Python sequence of token IDs into a UTF-8 Python `str` (lossy on invalid UTF-8); raises on unknown IDs."""
         var py = Python()
         ref cpy = py.cpython()
         var fn_save = cpy.lib.get_function[Pointer[NoneType, MutUnsafeAnyOrigin]](
@@ -605,7 +605,7 @@ struct PyTokenizer(Movable, Writable):
     def decode_bytes(
         self_ptr: Pointer[Self, MutUnsafeAnyOrigin], tokens_obj: PythonObject
     ) raises -> PythonObject:
-        """Decode a Python sequence of token IDs into raw Python `bytes`."""
+        """Decode a Python sequence of token IDs into raw Python `bytes` without UTF-8 validation; raises on unknown IDs."""
         var py = Python()
         ref cpy = py.cpython()
         var fn_save = cpy.lib.get_function[Pointer[NoneType, MutUnsafeAnyOrigin]](
@@ -659,7 +659,7 @@ struct PyTokenizer(Movable, Writable):
     def decode_batch(
         self_ptr: Pointer[Self, MutUnsafeAnyOrigin], batches_obj: PythonObject
     ) raises -> PythonObject:
-        """Decode a batch of token ID sequences in parallel across CPU cores."""
+        """Decode a sequence of token ID sequences in parallel across CPU cores with GIL release; raises on unknown IDs."""
         var py = Python()
         ref cpy = py.cpython()
         var fn_save = cpy.lib.get_function[Pointer[NoneType, MutUnsafeAnyOrigin]](
@@ -688,7 +688,7 @@ struct PyTokenizer(Movable, Writable):
     def token_bytes(
         self_ptr: Pointer[Self, MutUnsafeAnyOrigin], id_obj: PythonObject
     ) raises -> PythonObject:
-        """Return the raw byte representation of a single base or special token ID."""
+        """Return raw `bytes` for a single base or special token ID (`id_obj`); raises `Error` if negative or unknown."""
         var tid = Int(py=id_obj)
         if self_ptr[].tok.vocab.has_id(tid):
             return bytes_to_py_bytes(self_ptr[].tok.vocab.token_bytes(tid))

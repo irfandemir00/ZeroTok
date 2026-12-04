@@ -10,6 +10,7 @@ class BinaryDistribution(Distribution):
     """Force setuptools to treat the precompiled `_zerotok` shared library as an ext module."""
 
     def has_ext_modules(self) -> bool:
+        """Report True so setuptools classifies the wheel as platform-specific."""
         return True
 
 
@@ -17,10 +18,12 @@ class Py3NoneBdistWheel(_bdist_wheel):
     """Emit a Python-version-agnostic `py3-none-<plat>` wheel (zero `libpython` linkage)."""
 
     def finalize_options(self) -> None:
+        """Mark the distribution non-pure before setuptools finalizes wheel metadata."""
         super().finalize_options()
         self.root_is_pure = False
 
     def get_tag(self) -> tuple[str, str, str]:
+        """Override wheel tags to `py3-none-<platform>` while retaining platform tag."""
         _, _, plat = super().get_tag()
         return ("py3", "none", plat)
 

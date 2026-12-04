@@ -112,7 +112,11 @@ def decode_base64_into(src: Span[UInt8, _], mut dst: List[UInt8]) raises:
 
 
 def decode_base64(src: Span[UInt8, _]) raises -> List[UInt8]:
-    """Decode standard Base64 bytes from `src` into a newly allocated List[UInt8]."""
+    """Decode standard Base64 bytes from `src` into a newly allocated `List[UInt8]`.
+
+    Delegates to `decode_base64_into`. Raises an `Error` if `len(src)` is not a
+    multiple of 4, contains invalid Base64 characters, or has malformed `=` padding.
+    """
     var out = List[UInt8]()
     decode_base64_into(src, out)
     return out^

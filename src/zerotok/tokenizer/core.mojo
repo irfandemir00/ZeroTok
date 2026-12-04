@@ -54,7 +54,7 @@ struct Tokenizer(Movable):
         var vocab: Vocab,
         pretokenizer_mode: Int = PreTokenizerMode.CL100K,
     ):
-        """Initialize a `Tokenizer` from an owned `Vocab` and pre-tokenizer mode."""
+        """Initialize a `Tokenizer` from an owned `Vocab`, empty special-token map, and `pretokenizer_mode`."""
         self.vocab = vocab^
         self.special_tokens = List[SpecialTokenEntry]()
         self.special_id_to_idx = Dict[Int, Int]()
@@ -66,7 +66,7 @@ struct Tokenizer(Movable):
         path: StringSpan,
         pretokenizer_mode: Int = PreTokenizerMode.CL100K,
     ) raises -> Tokenizer:
-        """Load a `.tiktoken` file from disk and construct a Tokenizer."""
+        """Load a `.tiktoken` vocabulary file from `path` with `pretokenizer_mode`; raises `Error` on I/O or format errors."""
         var v = load_tiktoken_file(path)
         return Tokenizer(v^, pretokenizer_mode)
 
@@ -75,7 +75,7 @@ struct Tokenizer(Movable):
         data: Span[UInt8, _],
         pretokenizer_mode: Int = PreTokenizerMode.CL100K,
     ) raises -> Tokenizer:
-        """Parse an in-memory `.tiktoken` byte span and construct a Tokenizer."""
+        """Parse an in-memory `.tiktoken` byte span with `pretokenizer_mode`; raises `Error` on malformed lines or duplicates."""
         var v = load_tiktoken_bytes(data)
         return Tokenizer(v^, pretokenizer_mode)
 
@@ -99,7 +99,7 @@ struct Tokenizer(Movable):
     def from_hf_json_bytes(
         data: Span[UInt8, _], pretokenizer_mode: Int = -1
     ) raises -> Tokenizer:
-        """Load a HuggingFace `tokenizer.json` UTF-8 buffer into a Tokenizer."""
+        """Load a HuggingFace `tokenizer.json` UTF-8 buffer, registering `added_tokens`; infers mode when `pretokenizer_mode < 0`."""
         var added = List[HfAddedToken]()
         var mode = PreTokenizerMode.GPT2
         var vocab = parse_hf_tokenizer_parts(
@@ -111,7 +111,7 @@ struct Tokenizer(Movable):
     def from_hf_json(
         path: StringSpan, pretokenizer_mode: Int = -1
     ) raises -> Tokenizer:
-        """Load a HuggingFace `tokenizer.json` file from disk into a Tokenizer."""
+        """Load a HuggingFace `tokenizer.json` file from `path`, registering `added_tokens`; infers mode when `pretokenizer_mode < 0`."""
         var added = List[HfAddedToken]()
         var mode = PreTokenizerMode.GPT2
         var vocab = parse_hf_tokenizer_file_parts(
@@ -148,18 +148,18 @@ struct Tokenizer(Movable):
         cache_dir: StringSpan = "",
         auto_download: Bool = True,
     ) raises -> Tokenizer:
-        """Resolve `model` (e.g. `gpt-4o`, `gpt-4`) to its encoding and load a Tokenizer."""
+        """Resolve `model` (e.g. `gpt-4o`, `gpt-4`) via `encoding_name_for_model` and load its pretrained `Tokenizer`."""
         var enc_name = encoding_name_for_model(model)
         return Tokenizer.from_pretrained(enc_name, cache_dir, auto_download)
 
     def vocab_size(self) -> Int:
-        """Total number of base + special tokens."""
+        """Return total vocabulary size (base tokens plus registered special tokens)."""
         return len(self.vocab) + len(self.special_tokens)
 
     def add_special_token(
         mut self, token: StringSpan, token_id: Int
     ) raises:
-        """Register a special token string and its unique token ID."""
+        """Register a non-empty special `token` and unique non-negative `token_id`; raises `Error` on collision or empty text."""
         self._common_special_first_byte = register_special_token(
             self.vocab,
             self.special_tokens,
@@ -169,31 +169,31 @@ struct Tokenizer(Movable):
         )
 
     def add_cl100k_special_tokens(mut self) raises:
-        """Register standard `cl100k_base` special tokens."""
+        """Register standard `cl100k_base` special tokens (`100257..100260`, `100276`); raises `Error` on conflict."""
         self._common_special_first_byte = register_cl100k_special_tokens(
             self.vocab, self.special_tokens, self.special_id_to_idx
         )
 
     def add_o200k_special_tokens(mut self) raises:
-        """Register standard `o200k_base` special tokens."""
+        """Register standard `o200k_base` special tokens (`199999`, `200018`); raises `Error` on conflict."""
         self._common_special_first_byte = register_o200k_special_tokens(
             self.vocab, self.special_tokens, self.special_id_to_idx
         )
 
     def add_gpt2_special_tokens(mut self) raises:
-        """Register standard GPT-2 / `r50k_base` / `p50k_base` special tokens."""
+        """Register standard GPT-2 / `r50k_base` / `p50k_base` `<|endoftext|>` (`50256`); raises `Error` on conflict."""
         self._common_special_first_byte = register_gpt2_special_tokens(
             self.vocab, self.special_tokens, self.special_id_to_idx
         )
 
     def add_p50k_edit_special_tokens(mut self) raises:
-        """Register standard `p50k_edit` special tokens."""
+        """Register standard `p50k_edit` special tokens (`50256`, `50281..50283`); raises `Error` on conflict."""
         self._common_special_first_byte = register_p50k_edit_special_tokens(
             self.vocab, self.special_tokens, self.special_id_to_idx
         )
 
     def add_llama3_special_tokens(mut self) raises:
-        """Register standard Llama 3 special tokens."""
+        """Register standard Llama 3 special tokens (`128000..128010`); raises `Error` on conflict."""
         self._common_special_first_byte = register_llama3_special_tokens(
             self.vocab, self.special_tokens, self.special_id_to_idx
         )
@@ -385,7 +385,7 @@ struct Tokenizer(Movable):
     def encode_ordinary_bytes_into(
         self, data: Span[UInt8, _], mut out: List[Int], mut ctx: EncodeContext
     ):
-        """Encode raw UTF-8 `data` ignoring special tokens into `out`, reusing `ctx`."""
+        """Append token IDs for raw UTF-8 `data` (ignoring special tokens) into `out`, reusing `ctx` without resetting `out`."""
         if len(data) == 0:
             return
         self._encode_ordinary_bytes_into(data, out, ctx.chunks, ctx.scratch)
@@ -393,11 +393,11 @@ struct Tokenizer(Movable):
     def encode_ordinary_into(
         self, text: StringSpan, mut out: List[Int], mut ctx: EncodeContext
     ):
-        """Encode `text` ignoring special tokens into `out`, reusing `ctx` buffers."""
+        """Append token IDs for `text` (ignoring special tokens) into `out`, reusing `ctx` buffers."""
         self.encode_ordinary_bytes_into(text.as_bytes(), out, ctx)
 
     def encode_ordinary_into(self, text: StringSpan, mut out: List[Int]):
-        """Encode `text` ignoring special tokens, appending token IDs into `out`."""
+        """Append token IDs for `text` (ignoring special tokens) into `out` using a temporary `EncodeContext`."""
         var data = text.as_bytes()
         if len(data) == 0:
             return
@@ -405,7 +405,7 @@ struct Tokenizer(Movable):
         self._encode_ordinary_bytes_into(data, out, ctx.chunks, ctx.scratch)
 
     def encode_ordinary(self, text: StringSpan) -> List[Int]:
-        """Encode `text` ignoring special tokens into a new `List[Int]`."""
+        """Encode `text` ignoring special tokens into a newly allocated `List[Int]`."""
         var out = List[Int](capacity=len(text.as_bytes()) // 3 + 4)
         self.encode_ordinary_into(text, out)
         return out^
@@ -469,7 +469,7 @@ struct Tokenizer(Movable):
         mut ctx: EncodeContext,
         allow_special: Bool = True,
     ) raises:
-        """Encode `text` into `out`, handling registered special tokens and reusing `ctx`."""
+        """Encode `text` into `out`, handling special tokens and reusing `ctx`; raises `Error` if `allow_special` is False on match."""
         self.encode_bytes_into(text.as_bytes(), out, ctx, allow_special)
 
     def encode_into(
@@ -491,7 +491,7 @@ struct Tokenizer(Movable):
     def encode(
         self, text: StringSpan, allow_special: Bool = True
     ) raises -> List[Int]:
-        """Encode `text` into a newly allocated `List[Int]`."""
+        """Encode `text` into a newly allocated `List[Int]`; raises `Error` if `allow_special` is False and a special token appears."""
         var out = List[Int](capacity=len(text.as_bytes()) // 3 + 4)
         self.encode_into(text, out, allow_special)
         return out^
@@ -499,7 +499,7 @@ struct Tokenizer(Movable):
     def count_tokens_ordinary_bytes(
         self, data: Span[UInt8, _], mut ctx: EncodeContext
     ) -> Int:
-        """Count tokens in raw UTF-8 `data` (ignoring special tokens) reusing `ctx`."""
+        """Count tokens in raw UTF-8 `data` (ignoring special tokens) reusing `ctx`, with zero output list allocation."""
         if len(data) == 0:
             return 0
         return self._count_ordinary_bytes(data, ctx)
@@ -507,11 +507,11 @@ struct Tokenizer(Movable):
     def count_tokens_ordinary(
         self, text: StringSpan, mut ctx: EncodeContext
     ) -> Int:
-        """Count tokens in `text` (ignoring special tokens) without allocating an output `List[Int]`."""
+        """Count tokens in `text` (ignoring special tokens) reusing `ctx`, without allocating an output `List[Int]`."""
         return self.count_tokens_ordinary_bytes(text.as_bytes(), ctx)
 
     def count_tokens_ordinary(self, text: StringSpan) -> Int:
-        """Count tokens in `text` (ignoring special tokens) without allocating an output `List[Int]`."""
+        """Count tokens in `text` (ignoring special tokens) using a temporary `EncodeContext` with no token list allocation."""
         var data = text.as_bytes()
         if len(data) == 0:
             return 0
@@ -524,7 +524,7 @@ struct Tokenizer(Movable):
         mut ctx: EncodeContext,
         allow_special: Bool = True,
     ) raises -> Int:
-        """Count tokens in raw UTF-8 `data`, handling special tokens, reusing `ctx`."""
+        """Count tokens in raw UTF-8 `data` with special-token handling, reusing `ctx`; raises `Error` on disallowed special tokens."""
         var n = len(data)
         if n == 0:
             return 0
@@ -558,13 +558,13 @@ struct Tokenizer(Movable):
         mut ctx: EncodeContext,
         allow_special: Bool = True,
     ) raises -> Int:
-        """Count tokens in `text`, handling special tokens, reusing `ctx` without output list allocation."""
+        """Count tokens in `text` with special-token handling, reusing `ctx`; raises `Error` on disallowed special tokens."""
         return self.count_tokens_bytes(text.as_bytes(), ctx, allow_special)
 
     def count_tokens(
         self, text: StringSpan, allow_special: Bool = True
     ) raises -> Int:
-        """Count tokens in `text`, handling special tokens, without allocating an output token list."""
+        """Count tokens in `text` with special-token handling and no output list allocation; raises `Error` on disallowed specials."""
         var data = text.as_bytes()
         if len(data) == 0:
             return 0
@@ -577,7 +577,7 @@ struct Tokenizer(Movable):
         mut ctx: EncodeContext,
         allow_special: Bool = True,
     ) raises -> List[TokenOffset]:
-        """Encode raw UTF-8 `data` into `TokenOffset(id, byte_start, byte_end)` entries."""
+        """Encode raw UTF-8 `data` into `TokenOffset(id, start, end)` byte-span entries; raises `Error` on disallowed specials."""
         var n = len(data)
         var out = List[TokenOffset](capacity=n // 3 + 4)
         if n == 0:
@@ -615,13 +615,13 @@ struct Tokenizer(Movable):
         mut ctx: EncodeContext,
         allow_special: Bool = True,
     ) raises -> List[TokenOffset]:
-        """Encode `text` into `TokenOffset(id, byte_start, byte_end)` entries, reusing `ctx`."""
+        """Encode `text` into `TokenOffset(id, start, end)` byte-span entries reusing `ctx`; raises `Error` on disallowed specials."""
         return self.encode_bytes_with_offsets(text.as_bytes(), ctx, allow_special)
 
     def encode_with_offsets(
         self, text: StringSpan, allow_special: Bool = True
     ) raises -> List[TokenOffset]:
-        """Encode `text` into `TokenOffset(id, byte_start, byte_end)` entries."""
+        """Encode `text` into `TokenOffset(id, start, end)` byte-span entries; raises `Error` on disallowed special tokens."""
         var data = text.as_bytes()
         var ctx = EncodeContext(len(data) // 4 + 8)
         return self.encode_bytes_with_offsets(data, ctx, allow_special)
@@ -629,7 +629,7 @@ struct Tokenizer(Movable):
     def encode_ordinary_batch(
         self, texts: Span[String, _]
     ) -> List[List[Int]]:
-        """Encode a batch of strings in parallel ignoring special tokens."""
+        """Encode `texts` in parallel across physical CPU cores using per-worker `EncodeContext`s, ignoring special tokens."""
         var n = len(texts)
         var results = List[List[Int]](capacity=n)
         for i in range(n):
@@ -761,7 +761,7 @@ def get_encoding(
     cache_dir: StringSpan = "",
     auto_download: Bool = True,
 ) raises -> Tokenizer:
-    """Convenience wrapper for `Tokenizer.from_pretrained`."""
+    """Load a pretrained `Tokenizer` by canonical encoding name (`cl100k_base`, `o200k_base`, `r50k_base`, `p50k_base`, `p50k_edit`)."""
     return Tokenizer.from_pretrained(name, cache_dir, auto_download)
 
 
@@ -770,5 +770,5 @@ def encoding_for_model(
     cache_dir: StringSpan = "",
     auto_download: Bool = True,
 ) raises -> Tokenizer:
-    """Convenience wrapper for `Tokenizer.for_model`."""
+    """Resolve `model` to its canonical encoding and load a pretrained `Tokenizer`; raises `Error` if unmapped."""
     return Tokenizer.for_model(model, cache_dir, auto_download)

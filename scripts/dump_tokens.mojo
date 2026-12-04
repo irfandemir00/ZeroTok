@@ -17,6 +17,7 @@ def _print_ids(label: String, ids: List[Int]):
 
 
 def main() raises:
+    """CLI entrypoint dumping `CL_*` and `O2_*` token IDs for `compare_tiktoken.py`."""
     var args = argv()
     if len(args) < 3:
         raise Error("Usage: mojo run -I src scripts/dump_tokens.mojo <cl100k_path> <o200k_path>")
