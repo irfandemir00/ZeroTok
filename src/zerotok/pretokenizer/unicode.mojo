@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """ASCII and Unicode character-class predicates for regex-equivalent pre-tokenization."""
 
 

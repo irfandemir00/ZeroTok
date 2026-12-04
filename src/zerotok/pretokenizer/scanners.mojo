@@ -1,6 +1,8 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """SIMD ASCII scanners and shared chunk consumers for pre-tokenization."""
 
-from ..common.bytes import SIMD_U8_WIDTH
+from ..common.bytes import SIMD_U8_WIDTH, first_true_lane
 from ..common.utf8 import decode_utf8_codepoint
 from .unicode import (
     ascii_lower,
@@ -14,7 +16,10 @@ from .unicode import (
 
 
 def scan_ascii_lower_simd(data: Span[UInt8, _], start: Int) -> Int:
-    """Advance across contiguous ASCII lowercase letters [a-z] using SIMD."""
+    """Advance across contiguous ASCII lowercase letters `[a-z]` using SIMD.
+
+    Returns the first byte index `>= start` that is outside `[a-z]`, or `len(data)`.
+    """
     var n = len(data)
     var i = start
     var ptr = data.unsafe_ptr()
@@ -25,11 +30,7 @@ def scan_ascii_lower_simd(data: Span[UInt8, _], start: Int) -> Int:
         if is_low.reduce_and():
             i += SIMD_U8_WIDTH
         else:
-            for lane in range(SIMD_U8_WIDTH):
-                var b = data[i + lane]
-                if b < 97 or b > 122:
-                    return i + lane
-            return i + SIMD_U8_WIDTH
+            return i + first_true_lane(~is_low)
 
     while i < n and data[i] >= 97 and data[i] <= 122:
         i += 1
@@ -37,7 +38,10 @@ def scan_ascii_lower_simd(data: Span[UInt8, _], start: Int) -> Int:
 
 
 def scan_ascii_letters_simd(data: Span[UInt8, _], start: Int) -> Int:
-    """Advance across contiguous ASCII letters [A-Za-z] using SIMD."""
+    """Advance across contiguous ASCII letters `[A-Za-z]` using SIMD.
+
+    Returns the first byte index `>= start` outside `[A-Za-z]`, or `len(data)`.
+    """
     var n = len(data)
     var i = start
     var ptr = data.unsafe_ptr()
@@ -48,10 +52,7 @@ def scan_ascii_letters_simd(data: Span[UInt8, _], start: Int) -> Int:
         if is_alpha.reduce_and():
             i += SIMD_U8_WIDTH
         else:
-            for lane in range(SIMD_U8_WIDTH):
-                if not is_ascii_letter(data[i + lane]):
-                    return i + lane
-            return i + SIMD_U8_WIDTH
+            return i + first_true_lane(~is_alpha)
 
     while i < n and is_ascii_letter(data[i]):
         i += 1
@@ -59,7 +60,10 @@ def scan_ascii_letters_simd(data: Span[UInt8, _], start: Int) -> Int:
 
 
 def scan_ascii_spaces_simd(data: Span[UInt8, _], start: Int) -> Int:
-    """Advance across contiguous ASCII space bytes (' ' == 0x20) using SIMD."""
+    """Advance across contiguous ASCII space bytes (`0x20`) using SIMD.
+
+    Returns the first byte index `>= start` not equal to `0x20`, or `len(data)`.
+    """
     var n = len(data)
     var i = start
     var ptr = data.unsafe_ptr()
@@ -67,13 +71,11 @@ def scan_ascii_spaces_simd(data: Span[UInt8, _], start: Int) -> Int:
 
     while i + SIMD_U8_WIDTH <= n:
         var v = ptr.unsafe_offset(i).unsafe_load[width=SIMD_U8_WIDTH]()
-        if v.eq(space_vec).reduce_and():
+        var is_sp = v.eq(space_vec)
+        if is_sp.reduce_and():
             i += SIMD_U8_WIDTH
         else:
-            for lane in range(SIMD_U8_WIDTH):
-                if data[i + lane] != 32:
-                    return i + lane
-            return i + SIMD_U8_WIDTH
+            return i + first_true_lane(~is_sp)
 
     while i < n and data[i] == 32:
         i += 1
@@ -81,7 +83,10 @@ def scan_ascii_spaces_simd(data: Span[UInt8, _], start: Int) -> Int:
 
 
 def scan_ascii_punct_simd(data: Span[UInt8, _], start: Int) -> Int:
-    """Advance across contiguous ASCII non-whitespace, non-alphanumeric bytes using SIMD."""
+    """Advance across contiguous ASCII punctuation/symbol bytes using SIMD.
+
+    Stops at any non-ASCII byte (`>= 0x80`), ASCII whitespace, letter, or digit.
+    """
     var n = len(data)
     var i = start
     var ptr = data.unsafe_ptr()
@@ -96,16 +101,7 @@ def scan_ascii_punct_simd(data: Span[UInt8, _], start: Int) -> Int:
         if is_punct.reduce_and():
             i += SIMD_U8_WIDTH
         else:
-            for lane in range(SIMD_U8_WIDTH):
-                var b = data[i + lane]
-                if (
-                    b >= 128
-                    or is_ascii_ws(b)
-                    or is_ascii_letter(b)
-                    or is_ascii_digit(b)
-                ):
-                    return i + lane
-            return i + SIMD_U8_WIDTH
+            return i + first_true_lane(~is_punct)
 
     while i < n:
         var b = data[i]
@@ -121,7 +117,11 @@ def scan_ascii_punct_simd(data: Span[UInt8, _], start: Int) -> Int:
 
 
 def scan_letters(data: Span[UInt8, _], start: Int) -> Int:
-    """Consume `\\p{L}+` starting at `start` (uses SIMD for ASCII runs)."""
+    """Consume contiguous Unicode letters (`\\p{L}+`) starting at `start`.
+
+    Uses `scan_ascii_letters_simd` for ASCII runs and UTF-8 codepoint decoding
+    for multi-byte characters.
+    """
     var n = len(data)
     var pos = start
     while pos < n:
@@ -140,7 +140,7 @@ def scan_letters(data: Span[UInt8, _], start: Int) -> Int:
 
 
 def scan_numbers(data: Span[UInt8, _], start: Int) -> Int:
-    """Consume `\\p{N}+` starting at `start`."""
+    """Consume contiguous Unicode numeric codepoints (`\\p{N}+`) starting at `start`."""
     var n = len(data)
     var pos = start
     while pos < n:
@@ -161,7 +161,7 @@ def scan_numbers(data: Span[UInt8, _], start: Int) -> Int:
 def scan_numbers_capped(
     data: Span[UInt8, _], start: Int, max_digits: Int
 ) -> Int:
-    """Consume up to `max_digits` total numeric codepoints (with 1 already matched before `start`)."""
+    """Consume up to `max_digits` total numeric codepoints, assuming 1 matched before `start`."""
     var n = len(data)
     var end = start
     var digits = 1
@@ -178,7 +178,16 @@ def scan_numbers_capped(
 def match_contraction(
     data: Span[UInt8, _], pos: Int, case_insensitive: Bool = True
 ) -> Int:
-    """Match `'s|'t|'re|'ve|'m|'ll|'d` at `pos` (optionally case-insensitive), returning byte length or 0."""
+    """Match an English contraction (`'s|'t|'re|'ve|'m|'ll|'d`) at `pos`.
+
+    Args:
+        data: Input UTF-8 byte span.
+        pos: Candidate byte offset of the apostrophe (`'`).
+        case_insensitive: If True, matches uppercase variants (e.g. `'S`, `'RE`).
+
+    Returns:
+        Byte length (`2` or `3`) if matched, or `0` otherwise.
+    """
     var n = len(data)
     if pos >= n or data[pos] != 39:  # '\''
         return 0
@@ -211,7 +220,15 @@ def consume_punct_chunk(
     allow_slash_tail: Bool,
     allow_nl_tail: Bool = True,
 ) -> Int:
-    """Match ` ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*` (or `[\\r\\n/]*` for o200k) at `pos`, returning end or -1."""
+    """Match an optional leading space + punctuation run plus optional newline/slash tail.
+
+    Matches ` ?[^\\s\\p{L}\\p{N}]+[\\r\\n]*` (or `[\\r\\n/]*` when `allow_slash_tail`
+    is True) starting at `pos`.
+
+    Returns:
+        End byte offset of the matched punctuation chunk, or `-1` if `pos` does not
+        begin a punctuation chunk.
+    """
     var n = len(data)
     var is_punct_start = (
         not is_unicode_whitespace(cp0)
@@ -269,7 +286,11 @@ def consume_punct_chunk(
 def consume_whitespace_chunk(
     data: Span[UInt8, _], pos: Int, split_newlines: Bool = True
 ) -> Int:
-    """Match `\\s*[\\r\\n]+ | \\s+(?!\\S) | \\s+` (or `\\s+(?!\\S) | \\s+` if `split_newlines=False`)."""
+    """Consume a whitespace chunk matching newline-tail or lookahead-whitespace rules.
+
+    When `split_newlines` is True, splits at the last newline run (`\\s*[\\r\\n]+`);
+    otherwise holds back the final whitespace codepoint before non-whitespace (`\\s+(?!\\S)`).
+    """
     var n = len(data)
     var ws_end = pos
     var last_nl_end = -1

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """Build a self-contained `py3-none-<platform>` wheel for ZeroTok.
 
 Compiles `src/zerotok_py.mojo` into `python/zerotok/_zerotok.so`, builds a raw

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """GPT-2 ByteLevel Unicode <-> raw byte mapping."""
 
 from std.collections import List

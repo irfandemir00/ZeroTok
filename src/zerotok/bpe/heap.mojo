@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """Shared binary min-heap operations for O(n log n) BPE merging."""
 
 from .scratch import BpeScratch

@@ -1,9 +1,19 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """End-to-end tests for Tokenizer, BPE merge priority, hybrid short/heap equivalence, special tokens, and batch encode."""
 
 from std.collections import List
 from std.testing import assert_equal, assert_raises, assert_true, TestSuite
 
-from zerotok.bpe import BpeScratch, bpe_encode_long_heap, bpe_encode_short
+from zerotok.bpe import (
+    CHUNK_CACHE_MASK,
+    BpeScratch,
+    bpe_encode_long_heap,
+    bpe_encode_short,
+    lookup_chunk_cache,
+    store_chunk_cache,
+)
+from zerotok.common.bytes import hash_bytes
 from zerotok.pretokenizer import PreTokenizerMode
 from zerotok.tokenizer import EncodeContext, Tokenizer
 from zerotok.vocab import Vocab
@@ -269,6 +279,80 @@ def test_gpt2_and_llama3_special_tokens() raises:
     var l_ids = tok_l.encode("<|begin_of_text|>hello<|eot_id|>", allow_special=True)
     assert_equal(l_ids[0], 128000)
     assert_equal(l_ids[2], 128009)
+
+
+def test_encode_ordinary_batch_and_edge_cases() raises:
+    var tok = Tokenizer.from_tiktoken_file("tests/fixtures/mini.tiktoken")
+    tok.add_cl100k_special_tokens()
+
+    var empty_batch = List[String]()
+    var empty_res = tok.encode_ordinary_batch(empty_batch[:])
+    assert_equal(len(empty_res), 0)
+
+    var docs = List[String]()
+    docs.append("")
+    docs.append("hello world")
+    docs.append("hello<|endoftext|> world")
+    docs.append("Café 🚀 ZeroTok")
+
+    var batch_ids = tok.encode_ordinary_batch(docs[:])
+    assert_equal(len(batch_ids), len(docs))
+    for i in range(len(docs)):
+        var expected = tok.encode_ordinary(docs[i])
+        assert_equal(len(batch_ids[i]), len(expected))
+        for j in range(len(expected)):
+            assert_equal(batch_ids[i][j], expected[j])
+        assert_equal(tok.decode(batch_ids[i][:]), docs[i])
+
+
+def test_short_stack_and_long_bpe_boundaries() raises:
+    var tok = Tokenizer.from_tiktoken_file("tests/fixtures/mini.tiktoken")
+    var scratch = BpeScratch()
+
+    var inputs = List[String]()
+    inputs.append("a")
+    inputs.append("he")
+    inputs.append("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa")  # 64 bytes
+    inputs.append(
+        "hello world hello world hello world hello world hello world hello world 12345678"
+    )  # 80 bytes (<= STACK_SHORT_CAP)
+    inputs.append(
+        "hello world hello world hello world hello world hello world hello world "
+        "hello world hello world hello world hello world hello world 1234567890"
+    )  # 142 bytes (> STACK_SHORT_CAP)
+
+    for i in range(len(inputs)):
+        var bytes = inputs[i].as_bytes()
+        var out_short = List[Int]()
+        var out_heap = List[Int]()
+        bpe_encode_short(tok.vocab, bytes, out_short, scratch)
+        bpe_encode_long_heap(tok.vocab, bytes, out_heap, scratch)
+        assert_equal(len(out_short), len(out_heap))
+        for j in range(len(out_short)):
+            assert_equal(out_short[j], out_heap[j])
+
+
+def test_chunk_cache_generation_wraparound() raises:
+    var scratch = BpeScratch()
+    scratch.cache_generation = 0x7FFFFFFF
+
+    var sample = String("foobar")
+    var data = sample.as_bytes()
+    var h = hash_bytes(data)
+    var slot = Int(h) & CHUNK_CACHE_MASK
+    var toks = List[Int]()
+    toks.append(10)
+    toks.append(20)
+    store_chunk_cache(scratch, slot, h, 0, len(data), toks[:])
+
+    var hit_before = lookup_chunk_cache(scratch, data, data, h, slot)
+    assert_true(hit_before[0])
+    assert_equal(hit_before[2], 2)
+
+    scratch.reset_chunk_cache()
+    assert_equal(Int(scratch.cache_generation), 1)
+    var hit_after = lookup_chunk_cache(scratch, data, data, h, slot)
+    assert_true(not hit_after[0])
 
 
 def main() raises:

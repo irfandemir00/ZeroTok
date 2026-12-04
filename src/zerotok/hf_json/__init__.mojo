@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """Pure Mojo HuggingFace `tokenizer.json` (ByteLevel BPE) parser and vocabulary loader."""
 
 from .bytelevel import decode_gpt2_bytelevel

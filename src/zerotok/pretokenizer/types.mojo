@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """Pre-tokenizer mode constants and zero-copy ChunkSpan bounds."""
 
 

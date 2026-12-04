@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """Unit tests for Vocab arena, open-addressed hash table, SIMD helpers, and .tiktoken loader."""
 
 from std.collections import List

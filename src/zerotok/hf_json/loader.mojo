@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """HuggingFace `tokenizer.json` schema parser and vocabulary loader."""
 
 from std.collections import Dict, List
@@ -274,7 +276,7 @@ def parse_hf_tokenizer_parts(
     var merges_start = -1
     var type_buf = List[UInt8](capacity=16)
 
-    while msc.pos < len(data) and msc.pos < len(data) and data[msc.pos] != 125:  # '}'
+    while msc.pos < len(data) and data[msc.pos] != 125:  # '}'
         msc.parse_string_bytes(data, key_buf)
         var key = String(from_utf8_lossy=key_buf[:])
         msc.expect_byte(data, UInt8(58))  # ':'

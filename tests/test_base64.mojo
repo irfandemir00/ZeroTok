@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """Unit tests for pure Mojo Base64 decoder (SIMD & scalar paths)."""
 
 from std.collections import List

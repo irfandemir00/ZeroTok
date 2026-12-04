@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """Special token indexing, SIMD matching, and standard model presets."""
 
 from std.collections import Dict, List
@@ -11,7 +13,12 @@ def rebuild_special_index(
     mut special_tokens: List[SpecialTokenEntry],
     mut special_id_to_idx: Dict[Int, Int],
 ) -> Int:
-    """Sort special tokens longest-first, rebuild ID map, and return common first byte or -1."""
+    """Sort special tokens longest-first, rebuild ID map, and return common first byte or -1.
+
+    Longest-first ordering ensures overlapping special token prefixes match the most
+    specific token first during scanning. Returns `-1` if `special_tokens` is empty
+    or if registered tokens do not all share the same leading byte.
+    """
     var n = len(special_tokens)
     for i in range(1, n):
         var key = special_tokens[i].copy()
@@ -41,7 +48,12 @@ def register_special_token(
     token: StringSpan,
     token_id: Int,
 ) raises -> Int:
-    """Validate and register a special token, returning updated `_common_special_first_byte`."""
+    """Validate and register a special token, returning the updated common first byte.
+
+    Raises:
+        Error: If `token` is empty, `token_id < 0`, `token_id` collides with `vocab` or
+            an existing special token, or `token` text is already registered.
+    """
     if len(token.as_bytes()) == 0:
         raise Error("Special token cannot be empty")
     if token_id < 0:
@@ -66,7 +78,13 @@ def find_next_special(
     data: Span[UInt8, _],
     start: Int,
 ) -> Tuple[Int, Int]:
-    """Return `(match_pos, special_idx)` for earliest special token >= `start`, or `(-1, -1)`."""
+    """Find the earliest special token occurrence at or after `start`.
+
+    Uses `find_byte_simd` when all registered special tokens share `common_first_byte`.
+
+    Returns:
+        `(match_pos, special_idx)` if found, or `(-1, -1)` otherwise.
+    """
     var n = len(data)
     var num_specials = len(special_tokens)
     if num_specials == 0 or start >= n:
@@ -104,3 +122,79 @@ def find_next_special(
                     return (pos, s_idx)
         pos += 1
     return (-1, -1)
+
+
+def register_cl100k_special_tokens(
+    vocab: Vocab,
+    mut special_tokens: List[SpecialTokenEntry],
+    mut special_id_to_idx: Dict[Int, Int],
+) raises -> Int:
+    """Register standard `cl100k_base` special tokens and return updated common first byte."""
+    _ = register_special_token(vocab, special_tokens, special_id_to_idx, "<|endoftext|>", 100257)
+    _ = register_special_token(vocab, special_tokens, special_id_to_idx, "<|fim_prefix|>", 100258)
+    _ = register_special_token(vocab, special_tokens, special_id_to_idx, "<|fim_middle|>", 100259)
+    _ = register_special_token(vocab, special_tokens, special_id_to_idx, "<|fim_suffix|>", 100260)
+    return register_special_token(
+        vocab, special_tokens, special_id_to_idx, "<|endofprompt|>", 100276
+    )
+
+
+def register_o200k_special_tokens(
+    vocab: Vocab,
+    mut special_tokens: List[SpecialTokenEntry],
+    mut special_id_to_idx: Dict[Int, Int],
+) raises -> Int:
+    """Register standard `o200k_base` special tokens and return updated common first byte."""
+    _ = register_special_token(vocab, special_tokens, special_id_to_idx, "<|endoftext|>", 199999)
+    return register_special_token(
+        vocab, special_tokens, special_id_to_idx, "<|endofprompt|>", 200018
+    )
+
+
+def register_gpt2_special_tokens(
+    vocab: Vocab,
+    mut special_tokens: List[SpecialTokenEntry],
+    mut special_id_to_idx: Dict[Int, Int],
+) raises -> Int:
+    """Register standard GPT-2 / `r50k_base` / `p50k_base` special tokens."""
+    return register_special_token(
+        vocab, special_tokens, special_id_to_idx, "<|endoftext|>", 50256
+    )
+
+
+def register_p50k_edit_special_tokens(
+    vocab: Vocab,
+    mut special_tokens: List[SpecialTokenEntry],
+    mut special_id_to_idx: Dict[Int, Int],
+) raises -> Int:
+    """Register standard `p50k_edit` special tokens and return updated common first byte."""
+    _ = register_special_token(vocab, special_tokens, special_id_to_idx, "<|endoftext|>", 50256)
+    _ = register_special_token(vocab, special_tokens, special_id_to_idx, "<|fim_prefix|>", 50281)
+    _ = register_special_token(vocab, special_tokens, special_id_to_idx, "<|fim_middle|>", 50282)
+    return register_special_token(
+        vocab, special_tokens, special_id_to_idx, "<|fim_suffix|>", 50283
+    )
+
+
+def register_llama3_special_tokens(
+    vocab: Vocab,
+    mut special_tokens: List[SpecialTokenEntry],
+    mut special_id_to_idx: Dict[Int, Int],
+) raises -> Int:
+    """Register standard Llama 3 special tokens and return updated common first byte."""
+    _ = register_special_token(vocab, special_tokens, special_id_to_idx, "<|begin_of_text|>", 128000)
+    _ = register_special_token(vocab, special_tokens, special_id_to_idx, "<|end_of_text|>", 128001)
+    _ = register_special_token(
+        vocab, special_tokens, special_id_to_idx, "<|finetune_right_pad_id|>", 128004
+    )
+    _ = register_special_token(
+        vocab, special_tokens, special_id_to_idx, "<|start_header_id|>", 128006
+    )
+    _ = register_special_token(
+        vocab, special_tokens, special_id_to_idx, "<|end_header_id|>", 128007
+    )
+    _ = register_special_token(vocab, special_tokens, special_id_to_idx, "<|eom_id|>", 128008)
+    _ = register_special_token(vocab, special_tokens, special_id_to_idx, "<|eot_id|>", 128009)
+    return register_special_token(
+        vocab, special_tokens, special_id_to_idx, "<|python_tag|>", 128010
+    )

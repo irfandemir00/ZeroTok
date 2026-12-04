@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """OpenAI `.tiktoken` vocabulary file parser and loader."""
 
 from std.collections import List

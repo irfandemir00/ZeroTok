@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """Unit tests for HuggingFace tokenizer.json loader, ByteLevel BPE merges, and pretrained registry."""
 
 from std.collections import List

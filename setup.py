@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """Setuptools shim ensuring ZeroTok builds a `py3-none-<platform>` binary wheel."""
 
 from setuptools import Distribution, setup

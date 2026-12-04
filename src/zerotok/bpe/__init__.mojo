@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """Hybrid BPE merge engine: O(1) whole-chunk fast path, in-place short scan, and min-heap long path."""
 
 from .engine import (

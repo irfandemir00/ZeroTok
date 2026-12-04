@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """UTF-8 boundary-safe streaming token decoder for LLM token-by-token output."""
 
 from std.collections import List

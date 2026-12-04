@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """ZeroTok throughput benchmark: vocab load, encode, EncodeContext reuse, count_tokens, batch, and decode."""
 
 from std.collections import List
@@ -15,7 +17,8 @@ def _read_if_exists(path: String) -> String:
     try:
         with open(path, "r") as f:
             return f.read()
-    except:
+    except e:
+        print("Warning: failed to read", path, ":", e)
         return String("")
 
 
@@ -41,11 +44,11 @@ def _build_real_corpus(target_bytes: Int) -> String:
     """Build a non-repeating real-world corpus from repository source/docs plus varied multi-domain text."""
     var sources = List[String]()
     sources.append("README.md")
-    sources.append("src/zerotok/tokenizer.mojo")
-    sources.append("src/zerotok/pretokenizer.mojo")
-    sources.append("src/zerotok/vocab.mojo")
-    sources.append("src/zerotok/bpe.mojo")
-    sources.append("src/zerotok/hf_json.mojo")
+    sources.append("src/zerotok/tokenizer/core.mojo")
+    sources.append("src/zerotok/pretokenizer/modes.mojo")
+    sources.append("src/zerotok/vocab/table.mojo")
+    sources.append("src/zerotok/bpe/engine.mojo")
+    sources.append("src/zerotok/hf_json/loader.mojo")
     sources.append("src/zerotok/streaming.mojo")
     sources.append("src/zerotok/registry.mojo")
     sources.append("src/zerotok_py.mojo")
@@ -161,7 +164,7 @@ def main() raises:
     if len(args) > 4:
         corpus_file = String(args[4])
 
-    print("=== ZeroTok v0.4 Benchmark ===")
+    print("=== ZeroTok v0.4.2 Benchmark ===")
     print("Vocab file:", tiktoken_path, "| Mode:", mode_name, "| Workload:", workload)
 
     var t0 = perf_counter_ns()

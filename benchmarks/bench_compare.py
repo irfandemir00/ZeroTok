@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """Head-to-head real-world benchmark & exact-match verification:
 ZeroTok (Pure Mojo) vs ZeroTok (Python) vs OpenAI tiktoken vs HuggingFace tokenizers.
 
@@ -27,11 +29,11 @@ sys.path.insert(0, str(ROOT / "python"))
 def build_real_corpus(target_bytes: int = 1_000_000) -> str:
     sources = [
         "README.md",
-        "src/zerotok/tokenizer.mojo",
-        "src/zerotok/pretokenizer.mojo",
-        "src/zerotok/vocab.mojo",
-        "src/zerotok/bpe.mojo",
-        "src/zerotok/hf_json.mojo",
+        "src/zerotok/tokenizer/core.mojo",
+        "src/zerotok/pretokenizer/modes.mojo",
+        "src/zerotok/vocab/table.mojo",
+        "src/zerotok/bpe/engine.mojo",
+        "src/zerotok/hf_json/loader.mojo",
         "src/zerotok/streaming.mojo",
         "src/zerotok/registry.mojo",
         "src/zerotok_py.mojo",
@@ -148,10 +150,10 @@ def run_python_zerotok_bench(vocab_path: Path, mode: str, corpus: str, iters: in
         for i in range(16)
     ]
     batch_mb = (sum(len(b.encode("utf-8")) for b in batch)) / (1024.0 * 1024.0)
-    _ = enc.encode_batch(batch)
+    _ = enc.encode_ordinary_batch(batch)
     t_bat = time.perf_counter()
     for _ in range(iters):
-        _ = enc.encode_batch(batch)
+        _ = enc.encode_ordinary_batch(batch)
     bat_sec = time.perf_counter() - t_bat
 
     t_dec = time.perf_counter()
@@ -159,12 +161,18 @@ def run_python_zerotok_bench(vocab_path: Path, mode: str, corpus: str, iters: in
         _ = enc.decode(warmup)
     dec_sec = time.perf_counter() - t_dec
 
+    t_decb = time.perf_counter()
+    for _ in range(iters):
+        _ = enc.decode_bytes(warmup)
+    decb_sec = time.perf_counter() - t_decb
+
     return {
         "load_ms": round(load_ms, 2),
         "encode_ordinary": round((corpus_mb * iters) / enc_sec, 2),
         "count_tokens": round((corpus_mb * iters) / cnt_sec, 2),
         "encode_batch (16 docs)": round((batch_mb * iters) / bat_sec, 2),
         "decode": round((corpus_mb * iters) / dec_sec, 2),
+        "decode_bytes": round((corpus_mb * iters) / decb_sec, 2),
         "tokens": tok_count,
     }, warmup
 

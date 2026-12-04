@@ -1,8 +1,12 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """Offline unit tests for ZeroTok's native Mojo-backed Python bindings."""
 
+from concurrent.futures import ThreadPoolExecutor
 import unittest
 
 import zerotok
+from zerotok import _zerotok
 
 
 class TestZeroTokPythonBindings(unittest.TestCase):
@@ -84,6 +88,62 @@ class TestZeroTokPythonBindings(unittest.TestCase):
     def test_encoding_name_for_model(self) -> None:
         self.assertEqual(zerotok.encoding_name_for_model("gpt-4o"), "o200k_base")
         self.assertEqual(zerotok.encoding_name_for_model("gpt-4"), "cl100k_base")
+
+    def test_encode_ordinary_batch(self) -> None:
+        enc = zerotok.from_tiktoken_file("tests/fixtures/mini.tiktoken", mode="cl100k")
+        enc.add_cl100k_special_tokens()
+
+        self.assertEqual(enc.encode_ordinary_batch([]), [])
+        docs = ["", "hello world", "hello<|endoftext|> world", "Café 🚀"]
+        expected = [enc.encode_ordinary(doc) for doc in docs]
+        self.assertEqual(enc.encode_ordinary_batch(docs), expected)
+        self.assertEqual(enc.encode_ordinary_batch(tuple(docs)), expected)
+
+    def test_concurrent_multithreaded_encoding(self) -> None:
+        enc = zerotok.from_tiktoken_file("tests/fixtures/mini.tiktoken", mode="cl100k")
+        enc.add_cl100k_special_tokens()
+
+        samples = [
+            "hello world! Café ZeroTok 🚀",
+            "hello<|endoftext|> world<|endofprompt|>",
+            "def main():\n    var x = 123456\n",
+            "",
+        ]
+        expected_ord = [enc.encode_ordinary(s) for s in samples]
+        expected_spec = [enc.encode(s, allow_special=True) for s in samples]
+        expected_cnt = [enc.count_tokens(s, allow_special=True) for s in samples]
+        expected_offs = [enc.encode_with_offsets(s, allow_special=True) for s in samples]
+
+        def worker(worker_id: int) -> None:
+            for it in range(50):
+                idx = (worker_id + it) % len(samples)
+                s = samples[idx]
+                ids_ord = enc.encode_ordinary(s)
+                self.assertEqual(ids_ord, expected_ord[idx])
+                ids_spec = enc.encode(s, allow_special=True)
+                self.assertEqual(ids_spec, expected_spec[idx])
+                self.assertEqual(enc.count_tokens(s, allow_special=True), expected_cnt[idx])
+                self.assertEqual(
+                    enc.encode_with_offsets(s, allow_special=True), expected_offs[idx]
+                )
+                self.assertEqual(enc.decode(ids_spec), s)
+                self.assertEqual(enc.decode_bytes(ids_spec), s.encode("utf-8"))
+
+        with ThreadPoolExecutor(max_workers=4) as pool:
+            futures = [pool.submit(worker, wid) for wid in range(4)]
+            for fut in futures:
+                fut.result()
+
+    def test_error_paths(self) -> None:
+        enc = zerotok.from_tiktoken_file("tests/fixtures/mini.tiktoken", mode="cl100k")
+        with self.assertRaises(Exception):
+            getattr(enc, "decode")(["not_an_int"])
+        with self.assertRaises(Exception):
+            enc.decode([-1])
+        with self.assertRaises(Exception):
+            enc.decode([999999])
+        with self.assertRaises(Exception):
+            _zerotok.PyTokenizer("tiktoken_file")
 
 
 if __name__ == "__main__":

@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """Zero-copy cursor over a UTF-8 JSON byte buffer for HuggingFace tokenizer parsing."""
 
 from std.collections import List

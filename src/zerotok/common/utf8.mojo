@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """UTF-8 codepoint encoding and decoding helpers."""
 
 from std.collections import List

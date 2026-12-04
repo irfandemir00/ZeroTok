@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """Unit tests for the pure Mojo cl100k_base pre-tokenizer."""
 
 from std.collections import List

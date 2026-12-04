@@ -4,7 +4,7 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "zerotok"
-version = "0.4.1"
+version = "0.4.2"
 description = "100% pure Mojo, zero-copy, SIMD-accelerated BPE tokenizer with native Python bindings"
 readme = "README.md"
 license = "Apache-2.0"

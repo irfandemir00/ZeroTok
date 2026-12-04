@@ -1,8 +1,10 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """High-level pure Mojo BPE Tokenizer with special tokens, buffer reuse, and multi-core batch encoding."""
 
 from max.algorithm import parallelize
 from std.collections import Dict, List
-from std.memory import unsafe_memcpy
+from std.sys.info import num_physical_cores
 
 from ..bpe import (
     CHUNK_CACHE_MASK,
@@ -21,12 +23,25 @@ from ..hf_json import (
 from ..pretokenizer import ChunkSpan, PreTokenizerMode, pretokenize_into
 from ..registry import encoding_name_for_model, resolve_encoding_path
 from ..vocab import Vocab, load_tiktoken_bytes, load_tiktoken_file
-from .special import find_next_special, register_special_token
+from .decode import decode_tokens_to_bytes, decode_tokens_to_string
+from .special import (
+    find_next_special,
+    register_cl100k_special_tokens,
+    register_gpt2_special_tokens,
+    register_llama3_special_tokens,
+    register_o200k_special_tokens,
+    register_p50k_edit_special_tokens,
+    register_special_token,
+)
 from .types import EncodeContext, SpecialTokenEntry, TokenOffset
 
 
 struct Tokenizer(Movable):
-    """Zero-copy, pure Mojo BPE tokenizer compatible with `.tiktoken` vocabularies."""
+    """Zero-copy, pure Mojo BPE tokenizer compatible with `.tiktoken` and HuggingFace vocabularies.
+
+    Encoding and decoding methods are read-only with respect to `Tokenizer` state and safe
+    for concurrent execution across threads provided each caller supplies its own `EncodeContext`.
+    """
 
     var vocab: Vocab
     var special_tokens: List[SpecialTokenEntry]
@@ -39,6 +54,7 @@ struct Tokenizer(Movable):
         var vocab: Vocab,
         pretokenizer_mode: Int = PreTokenizerMode.CL100K,
     ):
+        """Initialize a `Tokenizer` from an owned `Vocab` and pre-tokenizer mode."""
         self.vocab = vocab^
         self.special_tokens = List[SpecialTokenEntry]()
         self.special_id_to_idx = Dict[Int, Int]()
@@ -109,7 +125,10 @@ struct Tokenizer(Movable):
         cache_dir: StringSpan = "",
         auto_download: Bool = True,
     ) raises -> Tokenizer:
-        """Load a pretrained OpenAI encoding (`cl100k_base`, `o200k_base`, `r50k_base`, `p50k_base`, `p50k_edit`)."""
+        """Load a pretrained OpenAI encoding (`cl100k_base`, `o200k_base`, `r50k_base`, `p50k_base`, `p50k_edit`).
+
+        Resolves local `data/` or cached files and downloads if `auto_download` is True.
+        """
         var resolved = resolve_encoding_path(name, cache_dir, auto_download)
         var tok = Tokenizer.from_tiktoken_file(resolved[0], resolved[1])
         var n = String(name)
@@ -150,39 +169,34 @@ struct Tokenizer(Movable):
         )
 
     def add_cl100k_special_tokens(mut self) raises:
-        """Register standard OpenAI `cl100k_base` special tokens."""
-        self.add_special_token("<|endoftext|>", 100257)
-        self.add_special_token("<|fim_prefix|>", 100258)
-        self.add_special_token("<|fim_middle|>", 100259)
-        self.add_special_token("<|fim_suffix|>", 100260)
-        self.add_special_token("<|endofprompt|>", 100276)
+        """Register standard `cl100k_base` special tokens."""
+        self._common_special_first_byte = register_cl100k_special_tokens(
+            self.vocab, self.special_tokens, self.special_id_to_idx
+        )
 
     def add_o200k_special_tokens(mut self) raises:
-        """Register standard OpenAI `o200k_base` special tokens."""
-        self.add_special_token("<|endoftext|>", 199999)
-        self.add_special_token("<|endofprompt|>", 200018)
+        """Register standard `o200k_base` special tokens."""
+        self._common_special_first_byte = register_o200k_special_tokens(
+            self.vocab, self.special_tokens, self.special_id_to_idx
+        )
 
     def add_gpt2_special_tokens(mut self) raises:
         """Register standard GPT-2 / `r50k_base` / `p50k_base` special tokens."""
-        self.add_special_token("<|endoftext|>", 50256)
+        self._common_special_first_byte = register_gpt2_special_tokens(
+            self.vocab, self.special_tokens, self.special_id_to_idx
+        )
 
     def add_p50k_edit_special_tokens(mut self) raises:
-        """Register standard OpenAI `p50k_edit` special tokens."""
-        self.add_special_token("<|endoftext|>", 50256)
-        self.add_special_token("<|fim_prefix|>", 50281)
-        self.add_special_token("<|fim_middle|>", 50282)
-        self.add_special_token("<|fim_suffix|>", 50283)
+        """Register standard `p50k_edit` special tokens."""
+        self._common_special_first_byte = register_p50k_edit_special_tokens(
+            self.vocab, self.special_tokens, self.special_id_to_idx
+        )
 
     def add_llama3_special_tokens(mut self) raises:
-        """Register standard Meta Llama 3 special tokens."""
-        self.add_special_token("<|begin_of_text|>", 128000)
-        self.add_special_token("<|end_of_text|>", 128001)
-        self.add_special_token("<|finetune_right_pad_id|>", 128004)
-        self.add_special_token("<|start_header_id|>", 128006)
-        self.add_special_token("<|end_header_id|>", 128007)
-        self.add_special_token("<|eom_id|>", 128008)
-        self.add_special_token("<|eot_id|>", 128009)
-        self.add_special_token("<|python_tag|>", 128010)
+        """Register standard Llama 3 special tokens."""
+        self._common_special_first_byte = register_llama3_special_tokens(
+            self.vocab, self.special_tokens, self.special_id_to_idx
+        )
 
     def _encode_chunk_to_tmp(
         self,
@@ -194,14 +208,19 @@ struct Tokenizer(Movable):
         var chunk = data[c.start : c.end]
         var chunk_len = c.end - c.start
 
+        if chunk_len == 1 and not self.vocab.has_explicit_merges:
+            var b_id = self.vocab.byte_to_id[Int(data[c.start])]
+            if b_id >= 0:
+                return b_id
+
+        var h = hash_bytes(chunk)
         if not self.vocab.has_explicit_merges:
-            var direct = self.vocab.lookup(chunk)
+            var direct = self.vocab.lookup_with_hash(chunk, h)
             if direct >= 0:
                 return direct
 
         ctx.tmp_tokens.clear()
         if chunk_len <= CHUNK_CACHE_MAX_BYTES:
-            var h = hash_bytes(chunk)
             var slot = Int(h) & CHUNK_CACHE_MASK
             var hit = lookup_chunk_cache(ctx.scratch, data, chunk, h, slot)
             if hit[0]:
@@ -234,22 +253,32 @@ struct Tokenizer(Movable):
             return
         pretokenize_into(data, self.pretokenizer_mode, chunks)
         scratch.reset_chunk_cache()
+        var has_explicit = self.vocab.has_explicit_merges
 
         for i in range(len(chunks)):
             var c = chunks[i]
-            var chunk = data[c.start : c.end]
             var chunk_len = c.end - c.start
 
+            # 0. O(1) 1-byte fast path
+            if chunk_len == 1 and not has_explicit:
+                var b_id = self.vocab.byte_to_id[Int(data[c.start])]
+                if b_id >= 0:
+                    out.append(b_id)
+                    continue
+
+            var chunk = data[c.start : c.end]
+            var need_hash = (not has_explicit) or (chunk_len <= CHUNK_CACHE_MAX_BYTES)
+            var h = hash_bytes(chunk) if need_hash else UInt64(0)
+
             # 1. Fast path: single-token chunk in vocab (for rank==id vocabs)
-            if not self.vocab.has_explicit_merges:
-                var direct = self.vocab.lookup(chunk)
+            if not has_explicit:
+                var direct = self.vocab.lookup_with_hash(chunk, h)
                 if direct >= 0:
                     out.append(direct)
                     continue
 
             # 2. Direct-mapped multi-token chunk cache (avoids repeated BPE merges)
             if chunk_len <= CHUNK_CACHE_MAX_BYTES:
-                var h = hash_bytes(chunk)
                 var slot = Int(h) & CHUNK_CACHE_MASK
                 var hit = lookup_chunk_cache(scratch, data, chunk, h, slot)
                 if hit[0]:
@@ -282,13 +311,45 @@ struct Tokenizer(Movable):
         pretokenize_into(data, self.pretokenizer_mode, ctx.chunks)
         ctx.scratch.reset_chunk_cache()
         var total = 0
+        var has_explicit = self.vocab.has_explicit_merges
 
         for i in range(len(ctx.chunks)):
             var c = ctx.chunks[i]
-            var direct = self._encode_chunk_to_tmp(data, c, ctx)
-            if direct >= 0:
-                total += 1
+            var chunk_len = c.end - c.start
+            if chunk_len == 1 and not has_explicit:
+                if self.vocab.byte_to_id[Int(data[c.start])] >= 0:
+                    total += 1
+                    continue
+
+            var chunk = data[c.start : c.end]
+            var need_hash = (not has_explicit) or (chunk_len <= CHUNK_CACHE_MAX_BYTES)
+            var h = hash_bytes(chunk) if need_hash else UInt64(0)
+
+            if not has_explicit:
+                if self.vocab.lookup_with_hash(chunk, h) >= 0:
+                    total += 1
+                    continue
+
+            if chunk_len <= CHUNK_CACHE_MAX_BYTES:
+                var slot = Int(h) & CHUNK_CACHE_MASK
+                var hit = lookup_chunk_cache(ctx.scratch, data, chunk, h, slot)
+                if hit[0]:
+                    total += hit[2]
+                    continue
+
+                ctx.tmp_tokens.clear()
+                bpe_encode_chunk_no_direct(
+                    self.vocab, chunk, ctx.tmp_tokens, ctx.scratch
+                )
+                store_chunk_cache(
+                    ctx.scratch, slot, h, c.start, chunk_len, ctx.tmp_tokens[:]
+                )
+                total += len(ctx.tmp_tokens)
             else:
+                ctx.tmp_tokens.clear()
+                bpe_encode_chunk_no_direct(
+                    self.vocab, chunk, ctx.tmp_tokens, ctx.scratch
+                )
                 total += len(ctx.tmp_tokens)
 
         return total
@@ -317,18 +378,23 @@ struct Tokenizer(Movable):
 
             for k in range(len(ctx.tmp_tokens)):
                 var tid = ctx.tmp_tokens[k]
-                var tlen = self.vocab.id_to_slice[tid].length
+                var tlen = Int(self.vocab.id_to_slice[tid].length)
                 out.append(TokenOffset(tid, byte_pos, byte_pos + tlen))
                 byte_pos += tlen
+
+    def encode_ordinary_bytes_into(
+        self, data: Span[UInt8, _], mut out: List[Int], mut ctx: EncodeContext
+    ):
+        """Encode raw UTF-8 `data` ignoring special tokens into `out`, reusing `ctx`."""
+        if len(data) == 0:
+            return
+        self._encode_ordinary_bytes_into(data, out, ctx.chunks, ctx.scratch)
 
     def encode_ordinary_into(
         self, text: StringSpan, mut out: List[Int], mut ctx: EncodeContext
     ):
         """Encode `text` ignoring special tokens into `out`, reusing `ctx` buffers."""
-        var data = text.as_bytes()
-        if len(data) == 0:
-            return
-        self._encode_ordinary_bytes_into(data, out, ctx.chunks, ctx.scratch)
+        self.encode_ordinary_bytes_into(text.as_bytes(), out, ctx)
 
     def encode_ordinary_into(self, text: StringSpan, mut out: List[Int]):
         """Encode `text` ignoring special tokens, appending token IDs into `out`."""
@@ -351,6 +417,51 @@ struct Tokenizer(Movable):
             self.special_tokens, self._common_special_first_byte, data, start
         )
 
+    @always_inline
+    def _require_allowed_special(self, allow_special: Bool, s_idx: Int) raises:
+        if not allow_special:
+            raise Error(
+                "Disallowed special token encountered: "
+                + self.special_tokens[s_idx].text
+            )
+
+    def encode_bytes_into(
+        self,
+        data: Span[UInt8, _],
+        mut out: List[Int],
+        mut ctx: EncodeContext,
+        allow_special: Bool = True,
+    ) raises:
+        """Encode raw UTF-8 `data` into `out`, handling special tokens and reusing `ctx`.
+
+        Raises:
+            Error: If `allow_special` is False and a registered special token appears.
+        """
+        var n = len(data)
+        if n == 0:
+            return
+
+        if len(self.special_tokens) == 0:
+            self._encode_ordinary_bytes_into(data, out, ctx.chunks, ctx.scratch)
+            return
+
+        var cursor = 0
+        while cursor < n:
+            var found = self._find_next_special(data, cursor)
+            var match_pos = found[0]
+            var s_idx = found[1]
+            if match_pos < 0:
+                self._encode_ordinary_bytes_into(data[cursor:n], out, ctx.chunks, ctx.scratch)
+                break
+
+            self._require_allowed_special(allow_special, s_idx)
+
+            if match_pos > cursor:
+                self._encode_ordinary_bytes_into(data[cursor:match_pos], out, ctx.chunks, ctx.scratch)
+
+            out.append(self.special_tokens[s_idx].id)
+            cursor = match_pos + len(self.special_tokens[s_idx].text.as_bytes())
+
     def encode_into(
         self,
         text: StringSpan,
@@ -359,41 +470,7 @@ struct Tokenizer(Movable):
         allow_special: Bool = True,
     ) raises:
         """Encode `text` into `out`, handling registered special tokens and reusing `ctx`."""
-        var data = text.as_bytes()
-        if len(data) == 0:
-            return
-
-        if len(self.special_tokens) == 0:
-            self._encode_ordinary_bytes_into(
-                data, out, ctx.chunks, ctx.scratch
-            )
-            return
-
-        var cursor = 0
-        var n = len(data)
-        while cursor < n:
-            var found = self._find_next_special(data, cursor)
-            var match_pos = found[0]
-            var s_idx = found[1]
-            if match_pos < 0:
-                self._encode_ordinary_bytes_into(
-                    data[cursor:n], out, ctx.chunks, ctx.scratch
-                )
-                break
-
-            if not allow_special:
-                raise Error(
-                    "Disallowed special token encountered: "
-                    + self.special_tokens[s_idx].text
-                )
-
-            if match_pos > cursor:
-                self._encode_ordinary_bytes_into(
-                    data[cursor:match_pos], out, ctx.chunks, ctx.scratch
-                )
-
-            out.append(self.special_tokens[s_idx].id)
-            cursor = match_pos + len(self.special_tokens[s_idx].text.as_bytes())
+        self.encode_bytes_into(text.as_bytes(), out, ctx, allow_special)
 
     def encode_into(
         self,
@@ -409,7 +486,7 @@ struct Tokenizer(Movable):
         if len(data) == 0:
             return
         var ctx = EncodeContext(len(data) // 4 + 8)
-        self.encode_into(text, out, ctx, allow_special)
+        self.encode_bytes_into(data, out, ctx, allow_special)
 
     def encode(
         self, text: StringSpan, allow_special: Bool = True
@@ -419,14 +496,19 @@ struct Tokenizer(Movable):
         self.encode_into(text, out, allow_special)
         return out^
 
+    def count_tokens_ordinary_bytes(
+        self, data: Span[UInt8, _], mut ctx: EncodeContext
+    ) -> Int:
+        """Count tokens in raw UTF-8 `data` (ignoring special tokens) reusing `ctx`."""
+        if len(data) == 0:
+            return 0
+        return self._count_ordinary_bytes(data, ctx)
+
     def count_tokens_ordinary(
         self, text: StringSpan, mut ctx: EncodeContext
     ) -> Int:
         """Count tokens in `text` (ignoring special tokens) without allocating an output `List[Int]`."""
-        var data = text.as_bytes()
-        if len(data) == 0:
-            return 0
-        return self._count_ordinary_bytes(data, ctx)
+        return self.count_tokens_ordinary_bytes(text.as_bytes(), ctx)
 
     def count_tokens_ordinary(self, text: StringSpan) -> Int:
         """Count tokens in `text` (ignoring special tokens) without allocating an output `List[Int]`."""
@@ -436,15 +518,15 @@ struct Tokenizer(Movable):
         var ctx = EncodeContext(len(data) // 4 + 8)
         return self._count_ordinary_bytes(data, ctx)
 
-    def count_tokens(
+    def count_tokens_bytes(
         self,
-        text: StringSpan,
+        data: Span[UInt8, _],
         mut ctx: EncodeContext,
         allow_special: Bool = True,
     ) raises -> Int:
-        """Count tokens in `text`, handling special tokens, reusing `ctx` without output list allocation."""
-        var data = text.as_bytes()
-        if len(data) == 0:
+        """Count tokens in raw UTF-8 `data`, handling special tokens, reusing `ctx`."""
+        var n = len(data)
+        if n == 0:
             return 0
 
         if len(self.special_tokens) == 0:
@@ -452,7 +534,6 @@ struct Tokenizer(Movable):
 
         var total = 0
         var cursor = 0
-        var n = len(data)
         while cursor < n:
             var found = self._find_next_special(data, cursor)
             var match_pos = found[0]
@@ -461,11 +542,7 @@ struct Tokenizer(Movable):
                 total += self._count_ordinary_bytes(data[cursor:n], ctx)
                 break
 
-            if not allow_special:
-                raise Error(
-                    "Disallowed special token encountered: "
-                    + self.special_tokens[s_idx].text
-                )
+            self._require_allowed_special(allow_special, s_idx)
 
             if match_pos > cursor:
                 total += self._count_ordinary_bytes(data[cursor:match_pos], ctx)
@@ -476,6 +553,15 @@ struct Tokenizer(Movable):
         return total
 
     def count_tokens(
+        self,
+        text: StringSpan,
+        mut ctx: EncodeContext,
+        allow_special: Bool = True,
+    ) raises -> Int:
+        """Count tokens in `text`, handling special tokens, reusing `ctx` without output list allocation."""
+        return self.count_tokens_bytes(text.as_bytes(), ctx, allow_special)
+
+    def count_tokens(
         self, text: StringSpan, allow_special: Bool = True
     ) raises -> Int:
         """Count tokens in `text`, handling special tokens, without allocating an output token list."""
@@ -483,7 +569,45 @@ struct Tokenizer(Movable):
         if len(data) == 0:
             return 0
         var ctx = EncodeContext(len(data) // 4 + 8)
-        return self.count_tokens(text, ctx, allow_special)
+        return self.count_tokens_bytes(data, ctx, allow_special)
+
+    def encode_bytes_with_offsets(
+        self,
+        data: Span[UInt8, _],
+        mut ctx: EncodeContext,
+        allow_special: Bool = True,
+    ) raises -> List[TokenOffset]:
+        """Encode raw UTF-8 `data` into `TokenOffset(id, byte_start, byte_end)` entries."""
+        var n = len(data)
+        var out = List[TokenOffset](capacity=n // 3 + 4)
+        if n == 0:
+            return out^
+
+        if len(self.special_tokens) == 0:
+            self._encode_ordinary_offsets_bytes(data, 0, out, ctx)
+            return out^
+
+        var cursor = 0
+        while cursor < n:
+            var found = self._find_next_special(data, cursor)
+            var match_pos = found[0]
+            var s_idx = found[1]
+            if match_pos < 0:
+                self._encode_ordinary_offsets_bytes(data[cursor:n], cursor, out, ctx)
+                break
+
+            self._require_allowed_special(allow_special, s_idx)
+
+            if match_pos > cursor:
+                self._encode_ordinary_offsets_bytes(data[cursor:match_pos], cursor, out, ctx)
+
+            var slen = len(self.special_tokens[s_idx].text.as_bytes())
+            out.append(
+                TokenOffset(self.special_tokens[s_idx].id, match_pos, match_pos + slen)
+            )
+            cursor = match_pos + slen
+
+        return out^
 
     def encode_with_offsets(
         self,
@@ -492,98 +616,84 @@ struct Tokenizer(Movable):
         allow_special: Bool = True,
     ) raises -> List[TokenOffset]:
         """Encode `text` into `TokenOffset(id, byte_start, byte_end)` entries, reusing `ctx`."""
-        var out = List[TokenOffset](capacity=len(text.as_bytes()) // 3 + 4)
-        var data = text.as_bytes()
-        if len(data) == 0:
-            return out^
-
-        if len(self.special_tokens) == 0:
-            self._encode_ordinary_offsets_bytes(data, 0, out, ctx)
-            return out^
-
-        var cursor = 0
-        var n = len(data)
-        while cursor < n:
-            var found = self._find_next_special(data, cursor)
-            var match_pos = found[0]
-            var s_idx = found[1]
-            if match_pos < 0:
-                self._encode_ordinary_offsets_bytes(
-                    data[cursor:n], cursor, out, ctx
-                )
-                break
-
-            if not allow_special:
-                raise Error(
-                    "Disallowed special token encountered: "
-                    + self.special_tokens[s_idx].text
-                )
-
-            if match_pos > cursor:
-                self._encode_ordinary_offsets_bytes(
-                    data[cursor:match_pos], cursor, out, ctx
-                )
-
-            var slen = len(self.special_tokens[s_idx].text.as_bytes())
-            out.append(
-                TokenOffset(
-                    self.special_tokens[s_idx].id,
-                    match_pos,
-                    match_pos + slen,
-                )
-            )
-            cursor = match_pos + slen
-
-        return out^
+        return self.encode_bytes_with_offsets(text.as_bytes(), ctx, allow_special)
 
     def encode_with_offsets(
         self, text: StringSpan, allow_special: Bool = True
     ) raises -> List[TokenOffset]:
         """Encode `text` into `TokenOffset(id, byte_start, byte_end)` entries."""
-        var ctx = EncodeContext(len(text.as_bytes()) // 4 + 8)
-        return self.encode_with_offsets(text, ctx, allow_special)
+        var data = text.as_bytes()
+        var ctx = EncodeContext(len(data) // 4 + 8)
+        return self.encode_bytes_with_offsets(data, ctx, allow_special)
+
+    def encode_ordinary_batch(
+        self, texts: Span[String, _]
+    ) -> List[List[Int]]:
+        """Encode a batch of strings in parallel ignoring special tokens."""
+        var n = len(texts)
+        var results = List[List[Int]](capacity=n)
+        for i in range(n):
+            results.append(List[Int](capacity=len(texts[i].as_bytes()) // 3 + 4))
+
+        if n == 0:
+            return results^
+
+        var num_workers = min(n, max(1, num_physical_cores()))
+
+        def worker(w: Int) {imm self, imm texts, imm n, imm num_workers, mut results}:
+            var start = (w * n) // num_workers
+            var end = ((w + 1) * n) // num_workers
+            var ctx = EncodeContext(256)
+            for idx in range(start, end):
+                self.encode_ordinary_into(texts[idx], results[idx], ctx)
+
+        parallelize(worker, num_workers)
+        return results^
 
     def encode_batch(
         self, texts: Span[String, _], allow_special: Bool = True
     ) raises -> List[List[Int]]:
-        """Encode a batch of strings in parallel across CPU cores using `parallelize`."""
+        """Encode a batch of strings in parallel across CPU cores using `parallelize`.
+
+        Raises:
+            Error: If `allow_special` is False and any item contains a special token.
+        """
         var n = len(texts)
         var results = List[List[Int]](capacity=n)
         var has_error = List[Bool](capacity=n)
         var error_msgs = List[String](capacity=n)
-        for _ in range(n):
-            results.append(List[Int]())
+        for i in range(n):
+            results.append(List[Int](capacity=len(texts[i].as_bytes()) // 3 + 4))
             has_error.append(False)
             error_msgs.append("")
 
         if n == 0:
             return results^
 
-        def worker(
-            i: Int,
-        ) {
-            imm self,
-            imm texts,
-            imm allow_special,
-            mut results,
-            mut has_error,
-            mut error_msgs,
-        }:
-            try:
-                self.encode_into(texts[i], results[i], allow_special)
-            except e:
-                has_error[i] = True
-                error_msgs[i] = String(e)
+        var num_workers = min(n, max(1, num_physical_cores()))
 
-        parallelize(worker, n)
+        def worker(
+            w: Int,
+        ) {
+            imm self, imm texts, imm n, imm num_workers, imm allow_special,
+            mut results, mut has_error, mut error_msgs,
+        }:
+            var start = (w * n) // num_workers
+            var end = ((w + 1) * n) // num_workers
+            var ctx = EncodeContext(256)
+            for idx in range(start, end):
+                try:
+                    self.encode_into(texts[idx], results[idx], ctx, allow_special)
+                except e:
+                    has_error[idx] = True
+                    error_msgs[idx] = String(e)
+
+        parallelize(worker, num_workers)
 
         for i in range(n):
             if has_error[i]:
                 raise Error(
-                    "encode_batch failed at item "
-                    + String(i)
-                    + ": "
-                    + error_msgs[i]
+                    "encode_batch failed at item " + String(i) + ": " + error_msgs[i]
                 )
 
         return results^
@@ -591,7 +701,11 @@ struct Tokenizer(Movable):
     def decode_batch(
         self, token_batches: Span[List[Int], _]
     ) raises -> List[String]:
-        """Decode a batch of token ID lists in parallel across CPU cores using `parallelize`."""
+        """Decode a batch of token ID lists in parallel across CPU cores using `parallelize`.
+
+        Raises:
+            Error: If any batch contains an unknown or negative token ID.
+        """
         var n = len(token_batches)
         var results = List[String](capacity=n)
         var has_error = List[Bool](capacity=n)
@@ -604,15 +718,7 @@ struct Tokenizer(Movable):
         if n == 0:
             return results^
 
-        def worker(
-            i: Int,
-        ) {
-            imm self,
-            imm token_batches,
-            mut results,
-            mut has_error,
-            mut error_msgs,
-        }:
+        def worker(i: Int) {imm self, imm token_batches, mut results, mut has_error, mut error_msgs}:
             try:
                 results[i] = self.decode(token_batches[i][:])
             except e:
@@ -624,73 +730,30 @@ struct Tokenizer(Movable):
         for i in range(n):
             if has_error[i]:
                 raise Error(
-                    "decode_batch failed at item "
-                    + String(i)
-                    + ": "
-                    + error_msgs[i]
+                    "decode_batch failed at item " + String(i) + ": " + error_msgs[i]
                 )
 
         return results^
 
     def decode_bytes(self, tokens: Span[Int, _]) raises -> List[UInt8]:
-        """Decode a span of token IDs into raw UTF-8/binary bytes using two-pass `unsafe_memcpy`.
+        """Decode a span of token IDs into raw UTF-8/binary bytes.
 
-        Raises an Error if any token ID is unknown or negative.
+        Delegates to `decode_tokens_to_bytes`. Raises an `Error` if any token ID
+        is negative or missing from both the base vocabulary and special token map.
         """
-        var n_tokens = len(tokens)
-        if n_tokens == 0:
-            return List[UInt8]()
-
-        # Pass 1: validate every token ID and compute exact output byte count.
-        var total_bytes = 0
-        for i in range(n_tokens):
-            var tid = tokens[i]
-            if self.vocab.has_id(tid):
-                total_bytes += self.vocab.id_to_slice[tid].length
-            elif tid in self.special_id_to_idx:
-                var s_idx = self.special_id_to_idx[tid]
-                total_bytes += len(self.special_tokens[s_idx].text.as_bytes())
-            else:
-                raise Error("Unknown token ID during decode: " + String(tid))
-
-        if total_bytes == 0:
-            return List[UInt8]()
-
-        # Pass 2: single uninitialized allocation + direct unsafe_memcpy into target buffer.
-        var out = List[UInt8](unsafe_uninit_length=total_bytes)
-        var dst = out.unsafe_ptr()
-        var arena_ptr = self.vocab.arena.unsafe_ptr()
-        var offset = 0
-
-        for i in range(n_tokens):
-            var tid = tokens[i]
-            if self.vocab.has_id(tid):
-                var sl = self.vocab.id_to_slice[tid]
-                if sl.length > 0:
-                    unsafe_memcpy(
-                        dest=dst.unsafe_offset(offset),
-                        src=arena_ptr.unsafe_offset(sl.offset),
-                        count=sl.length,
-                    )
-                    offset += sl.length
-            else:
-                var s_idx = self.special_id_to_idx[tid]
-                var bs = self.special_tokens[s_idx].text.as_bytes()
-                var slen = len(bs)
-                if slen > 0:
-                    unsafe_memcpy(
-                        dest=dst.unsafe_offset(offset),
-                        src=bs.unsafe_ptr(),
-                        count=slen,
-                    )
-                    offset += slen
-
-        return out^
+        return decode_tokens_to_bytes(
+            self.vocab, self.special_tokens, self.special_id_to_idx, tokens
+        )
 
     def decode(self, tokens: Span[Int, _]) raises -> String:
-        """Decode a span of token IDs into a UTF-8 String (lossy on invalid byte sequences)."""
-        var raw = self.decode_bytes(tokens)
-        return String(from_utf8_lossy=raw[:])
+        """Decode a span of token IDs into a UTF-8 `String` (lossy on invalid sequences).
+
+        Delegates to `decode_tokens_to_string`. Raises an `Error` if any token ID
+        is unknown or negative.
+        """
+        return decode_tokens_to_string(
+            self.vocab, self.special_tokens, self.special_id_to_idx, tokens
+        )
 
 
 def get_encoding(

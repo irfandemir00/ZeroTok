@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """Unit tests for UTF-8 boundary-safe StreamingDecoder."""
 
 from std.collections import List

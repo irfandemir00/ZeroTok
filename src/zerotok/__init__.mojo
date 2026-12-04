@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """ZeroTok — Pure Mojo, zero-copy, SIMD-accelerated BPE Tokenizer library."""
 
 from .base64 import decode_base64, decode_base64_into

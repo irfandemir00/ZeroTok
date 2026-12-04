@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """Helper used by scripts/compare_tiktoken.py to dump ZeroTok token IDs for exact-match verification."""
 
 from std.collections import List

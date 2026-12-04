@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """Reusable working memory and direct-mapped chunk cache for BPE encoding."""
 
 from std.collections import List
@@ -6,15 +8,39 @@ from ..common.bytes import bytes_equal_simd
 
 comptime HYBRID_THRESHOLD = 64
 comptime MAX_RANK = 1 << 60
-comptime CHUNK_CACHE_SIZE = 1024
+comptime MAX_RANK_32: Int32 = 0x7FFFFFFF
+comptime CHUNK_CACHE_SIZE = 4096
 comptime CHUNK_CACHE_MASK = CHUNK_CACHE_SIZE - 1
 comptime CHUNK_CACHE_MAX_BYTES = 128
+comptime CHUNK_CACHE_MAX_TOKENS = 65536
+
+
+@fieldwise_init
+struct CacheSlot(Copyable, ImplicitlyCopyable, Movable):
+    """Compact 32-byte direct-mapped chunk cache entry stored in AoS layout.
+
+    Validity requires `entry.gen == scratch.cache_generation` and an exact
+    byte comparison against `data[src_start : src_start + src_len]`.
+    """
+
+    var hash: UInt64
+    var gen: Int32
+    var src_start: Int32
+    var src_len: Int32
+    var tok_off: Int32
+    var tok_len: Int32
 
 
 struct BpeScratch(Movable):
-    """Reusable working memory and direct-mapped chunk cache for BPE encoding."""
+    """Reusable per-thread scratchpad and direct-mapped chunk cache for BPE encoding.
 
-    # Short-chunk boundary arrays
+    Pre-allocates short-chunk arrays, doubly-linked list / binary min-heap buffers
+    for long chunks, and a generation-stamped chunk cache so repeated `encode*` calls
+    avoid heap reallocations. Not thread-safe across concurrent callers; give each
+    thread its own `BpeScratch` or `EncodeContext`.
+    """
+
+    # Short-chunk boundary arrays (fallback for chunks > 120 bytes)
     var parts_pos: List[Int]
     var parts_rank: List[Int]
     var exp_tok_ids: List[Int]
@@ -35,14 +61,9 @@ struct BpeScratch(Movable):
     var heap_result_id: List[Int]
 
     # Per-call direct-mapped cache for multi-token chunks (O(1) reset via generation)
-    var cache_gen: List[Int]
-    var cache_hash: List[UInt64]
-    var cache_src_start: List[Int]
-    var cache_src_len: List[Int]
-    var cache_tok_off: List[Int]
-    var cache_tok_len: List[Int]
+    var cache_slots: List[CacheSlot]
     var cache_tokens: List[Int]
-    var cache_generation: Int
+    var cache_generation: Int32
 
     def __init__(out self):
         self.parts_pos = List[Int](capacity=HYBRID_THRESHOLD + 4)
@@ -63,21 +84,30 @@ struct BpeScratch(Movable):
         self.heap_end = List[Int](capacity=256)
         self.heap_result_id = List[Int](capacity=256)
 
-        self.cache_gen = List[Int](length=CHUNK_CACHE_SIZE, fill=0)
-        self.cache_hash = List[UInt64](length=CHUNK_CACHE_SIZE, fill=UInt64(0))
-        self.cache_src_start = List[Int](length=CHUNK_CACHE_SIZE, fill=0)
-        self.cache_src_len = List[Int](length=CHUNK_CACHE_SIZE, fill=0)
-        self.cache_tok_off = List[Int](length=CHUNK_CACHE_SIZE, fill=0)
-        self.cache_tok_len = List[Int](length=CHUNK_CACHE_SIZE, fill=0)
-        self.cache_tokens = List[Int](capacity=2048)
+        self.cache_slots = List[CacheSlot](
+            length=CHUNK_CACHE_SIZE,
+            fill=CacheSlot(UInt64(0), 0, 0, 0, 0, 0),
+        )
+        self.cache_tokens = List[Int](capacity=4096)
         self.cache_generation = 1
 
     def reset_chunk_cache(mut self):
-        """Invalidate all cached multi-token chunks in O(1) without touching table slots."""
-        self.cache_generation += 1
+        """Invalidate all cached multi-token chunks in O(1) amortized time.
+
+        Increments `cache_generation` without zeroing `cache_slots`. When
+        `cache_generation` reaches `Int32` max (`0x7FFFFFFF`), clears all slot
+        generations and resets `cache_generation` to `1` to prevent wraparound collisions.
+        """
+        if self.cache_generation == 0x7FFFFFFF:
+            for i in range(CHUNK_CACHE_SIZE):
+                self.cache_slots[i].gen = 0
+            self.cache_generation = 1
+        else:
+            self.cache_generation += 1
         self.cache_tokens.clear()
 
 
+@always_inline
 def lookup_chunk_cache(
     scratch: BpeScratch,
     data: Span[mut=False, UInt8, _],
@@ -85,19 +115,36 @@ def lookup_chunk_cache(
     h: UInt64,
     slot: Int,
 ) -> Tuple[Bool, Int, Int]:
-    """Check direct-mapped chunk cache; returns `(hit, tok_off, tok_len)`."""
+    """Probe the direct-mapped chunk cache at `slot` for `chunk`.
+
+    Verifies generation tag, 64-bit hash, length, and exact SIMD byte equality
+    against `data` to eliminate hash-collision false positives.
+
+    Args:
+        scratch: Per-thread BPE scratchpad owning the cache table.
+        data: Full input buffer containing previously cached chunk bytes.
+        chunk: Candidate pre-tokenized chunk slice.
+        h: Precomputed 64-bit hash of `chunk`.
+        slot: Direct-mapped index (`Int(h) & CHUNK_CACHE_MASK`).
+
+    Returns:
+        Tuple `(hit, tok_off, tok_len)` where `tok_off` and `tok_len` index into
+        `scratch.cache_tokens` when `hit` is True.
+    """
+    var entry = scratch.cache_slots[slot]
     var chunk_len = len(chunk)
     if (
-        scratch.cache_gen[slot] == scratch.cache_generation
-        and scratch.cache_hash[slot] == h
-        and scratch.cache_src_len[slot] == chunk_len
+        entry.gen == scratch.cache_generation
+        and entry.hash == h
+        and Int(entry.src_len) == chunk_len
     ):
-        var s_start = scratch.cache_src_start[slot]
+        var s_start = Int(entry.src_start)
         if bytes_equal_simd(data[s_start : s_start + chunk_len], chunk):
-            return (True, scratch.cache_tok_off[slot], scratch.cache_tok_len[slot])
+            return (True, Int(entry.tok_off), Int(entry.tok_len))
     return (False, 0, 0)
 
 
+@always_inline
 def store_chunk_cache(
     mut scratch: BpeScratch,
     slot: Int,
@@ -106,14 +153,30 @@ def store_chunk_cache(
     src_len: Int,
     tokens: Span[Int, _],
 ):
-    """Store encoded token slice for a chunk in the direct-mapped chunk cache."""
+    """Store encoded token IDs for a chunk into the direct-mapped chunk cache.
+
+    No-ops safely if appending `tokens` would exceed `CHUNK_CACHE_MAX_TOKENS`
+    to bound per-call scratch memory growth.
+
+    Args:
+        scratch: Per-thread BPE scratchpad to update.
+        slot: Direct-mapped slot index (`Int(h) & CHUNK_CACHE_MASK`).
+        h: Precomputed 64-bit hash of the source chunk.
+        src_start: Byte offset of the chunk within the current input buffer.
+        src_len: Byte length of the chunk (`<= CHUNK_CACHE_MAX_BYTES`).
+        tokens: Encoded token IDs produced for this chunk.
+    """
     var produced = len(tokens)
     var t_off = len(scratch.cache_tokens)
+    if t_off + produced > CHUNK_CACHE_MAX_TOKENS:
+        return
     for k in range(produced):
         scratch.cache_tokens.append(tokens[k])
-    scratch.cache_gen[slot] = scratch.cache_generation
-    scratch.cache_hash[slot] = h
-    scratch.cache_src_start[slot] = src_start
-    scratch.cache_src_len[slot] = src_len
-    scratch.cache_tok_off[slot] = t_off
-    scratch.cache_tok_len[slot] = produced
+    scratch.cache_slots[slot] = CacheSlot(
+        h,
+        scratch.cache_generation,
+        Int32(src_start),
+        Int32(src_len),
+        Int32(t_off),
+        Int32(produced),
+    )

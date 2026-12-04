@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """Pretrained encoding registry, model-to-encoding resolution, and local disk auto-cache."""
 
 from std.os import getenv
@@ -52,7 +54,17 @@ def _resolve_encoding_spec(
 
 
 def encoding_name_for_model(model: StringSpan) raises -> String:
-    """Map an OpenAI model name or prefix to its canonical encoding name."""
+    """Map a known model name or prefix to its canonical encoding name.
+
+    Args:
+        model: Model identifier string (e.g. `"gpt-4o"`, `"gpt-4"`, `"o3-mini"`).
+
+    Returns:
+        Canonical encoding name (`o200k_base`, `cl100k_base`, `p50k_base`, or `r50k_base`).
+
+    Raises:
+        Error: If `model` does not match any supported model prefix or exact name.
+    """
     var m = String(model)
     if (
         m.startswith("gpt-4o")
@@ -112,14 +124,16 @@ def _join_path(dir_path: String, filename: String) -> String:
 
 
 def _ensure_safe_path(path: String) raises:
-    # Guard against shell metacharacters since curl runs via std.subprocess.run.
+    # Guard against shell metacharacters, backslashes, and NUL bytes since curl runs via std.subprocess.run.
     var bs = path.as_bytes()
     for i in range(len(bs)):
         var b = bs[i]
         if (
-            b == 34   # '"'
+            b == 0    # '\0'
+            or b == 34   # '"'
             or b == 39  # '\''
             or b == 36  # '$'
+            or b == 92  # '\\'
             or b == 96  # '`'
             or b == 59  # ';'
             or b == 38  # '&'
@@ -135,7 +149,15 @@ def resolve_encoding_path(
     cache_dir: StringSpan = "",
     auto_download: Bool = True,
 ) raises -> Tuple[String, Int]:
-    """Resolve (and download if needed) a `.tiktoken` file path and PreTokenizerMode."""
+    """Resolve (and download if needed) a `.tiktoken` file path and `PreTokenizerMode`.
+
+    Prefers `data/<filename>` when `cache_dir` is empty and the local file exists;
+    otherwise checks `cache_dir` (or `$ZEROTOK_CACHE_DIR` / `$HOME/.cache/zerotok`).
+
+    Raises:
+        Error: If `name` is unknown, `cache_dir` contains unsafe shell characters,
+            the file is missing with `auto_download=False`, or download fails.
+    """
     var spec = _resolve_encoding_spec(name)
     var filename = spec[0]
     var url = spec[1]

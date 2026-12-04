@@ -7,10 +7,10 @@
 
 **ZeroTok** is a **100% pure Mojo** (zero Python runtime dependency in core), zero-copy (`Span` / `StringSpan`), `SIMD`-accelerated Byte-Pair Encoding (BPE) tokenizer library — now with **drop-in native Python bindings (`_zerotok.so`)**, **HuggingFace `tokenizer.json` (ByteLevel BPE)** support, **`StreamingDecoder`**, **`count_tokens`**, **`encode_with_offsets`**, and **one-line pretrained caching**.
 
-It produces **100% exact token-ID matches** with OpenAI's `cl100k_base` / `o200k_base` (`tiktoken`) and HuggingFace `tokenizers` while running **3.5×–8.7× faster** in pure Mojo (and **2.6×–7.4× faster** from Python) on a **non-repeating 1 MB multi-domain real-world corpus**.
+It produces **100% exact token-ID matches** with OpenAI's `cl100k_base` / `o200k_base` (`tiktoken`) and HuggingFace `tokenizers` while running **4.5×–12.5× faster** in pure Mojo (and **2.5×–13.7× faster** from Python on encoding, counting, and batching) on a **non-repeating 1 MB multi-domain real-world corpus**.
 
 <p align="center">
-  <img src="docs/assets/benchmark_chart.svg" alt="ZeroTok v0.4 vs OpenAI tiktoken Real-World Benchmark Chart" width="100%" />
+  <img src="docs/assets/benchmark_chart.svg" alt="ZeroTok v0.4.2 vs OpenAI tiktoken Real-World Benchmark Chart" width="100%" />
 </p>
 
 ---
@@ -29,23 +29,24 @@ It produces **100% exact token-ID matches** with OpenAI's `cl100k_base` / `o200k
 
 ---
 
-## Real-World Benchmarks (`ZeroTok v0.4` vs `tiktoken`)
+## Real-World Benchmarks (`ZeroTok v0.4.2` vs `tiktoken`)
 
-Measured on WSL2 x86_64 across a **non-repeating 1,000,053-byte (`0.954 MB`) multi-domain corpus** (ZeroTok's Mojo/Python source files, unique structured records, JSON payloads, multilingual UTF-8, and emojis — verified for 100% token-ID equality: `302,653` tokens on `cl100k_base`, `297,624` tokens on `o200k_base`):
+Measured on WSL2 x86_64 (`Mojo 1.2.0`) across a **non-repeating 1,000,136-byte (`0.954 MB`) multi-domain corpus** (ZeroTok's Mojo/Python source files, unique structured records, JSON payloads, multilingual UTF-8, and emojis — verified for 100% token-ID equality: `303,492` tokens on `cl100k_base`, `298,267` tokens on `o200k_base`):
 
 | Vocabulary | Operation | **ZeroTok Pure Mojo** | **ZeroTok Python (`.so`)** | **tiktoken (Rust/Py)** | Mojo Speedup |
 | :--- | :--- | :---: | :---: | :---: | :---: |
-| **`cl100k_base`** | Cold load | **41.7 ms** | **29.8 ms** | 3200.6 ms | **76.8×** |
-| **`cl100k_base`** | `encode_ordinary` | **62.59 MB/s** (`19.86 M tok/s`) | **47.54 MB/s** | 10.70 MB/s | **5.8×** (Py: **4.4×**) |
-| **`cl100k_base`** | `encode_ordinary_into` | **70.66 MB/s** (`22.42 M tok/s`) | — | — | **6.6×** |
-| **`cl100k_base`** | `count_tokens` | **71.38 MB/s** (`22.65 M tok/s`) | **79.34 MB/s** | — | **7.4×** (Py vs `encode`) |
-| **`cl100k_base`** | `encode_batch (16 docs)` | **271.06 MB/s** (`86.02 M tok/s`) | **88.31 MB/s** | 31.28 MB/s | **8.7×** (Py: **2.8×**) |
-| **`cl100k_base`** | `decode` / `decode_bytes` | **480.24** / **614.10 MB/s** | 45.39 MB/s | 97.56 MB/s | **4.9×** / **6.3×** |
-| **`o200k_base`** | Cold load | **170.9 ms** | **64.1 ms** | 3122.0 ms | **18.3×** |
-| **`o200k_base`** | `encode_ordinary` | **55.81 MB/s** (`17.41 M tok/s`) | **41.04 MB/s** | 15.81 MB/s | **3.5×** (Py: **2.6×**) |
-| **`o200k_base`** | `count_tokens` | **58.66 MB/s** (`18.31 M tok/s`) | **64.86 MB/s** | — | **4.1×** (Py vs `encode`) |
-| **`o200k_base`** | `encode_batch (16 docs)` | **237.83 MB/s** (`74.22 M tok/s`) | **80.05 MB/s** | 48.14 MB/s | **4.9×** (Py: **1.7×**) |
-| **`o200k_base`** | `decode` / `decode_bytes` | **451.26** / **559.57 MB/s** | 47.49 MB/s | 137.69 MB/s | **3.3×** / **4.1×** |
+| **`cl100k_base`** | Warm load | **21.0 ms** | **24.9 ms** | 266.5 ms | **12.7×** |
+| **`cl100k_base`** | `encode_ordinary` | **126.97 MB/s** (`40.40 M tok/s`) | **84.69 MB/s** | 11.29 MB/s | **11.2×** (Py: **7.5×**) |
+| **`cl100k_base`** | `encode_ordinary_into` | **136.00 MB/s** (`43.27 M tok/s`) | — | — | **12.0×** |
+| **`cl100k_base`** | `count_tokens` | **105.40 MB/s** (`33.54 M tok/s`) | **154.32 MB/s** | — | **13.7×** (Py vs `encode`) |
+| **`cl100k_base`** | `encode_batch (16 docs)` | **473.95 MB/s** (`150.81 M tok/s`) | **133.75 MB/s** | 37.81 MB/s | **12.5×** (Py: **3.5×**) |
+| **`cl100k_base`** | `decode` / `decode_bytes` | **759.88** / **1349.09 MB/s** | **192.77** / **468.88 MB/s** | 138.42 MB/s | **5.5×** / **9.7×** (Py: **1.4×**) |
+| **`o200k_base`** | Warm load | **54.3 ms** | **45.2 ms** | 333.1 ms | **6.1×** (Py: **7.4×**) |
+| **`o200k_base`** | `encode_ordinary` | **109.98 MB/s** (`34.39 M tok/s`) | **72.39 MB/s** | 17.38 MB/s | **6.3×** (Py: **4.2×**) |
+| **`o200k_base`** | `encode_ordinary_into` | **115.23 MB/s** (`36.03 M tok/s`) | — | — | **6.6×** |
+| **`o200k_base`** | `count_tokens` | **89.00 MB/s** (`27.83 M tok/s`) | **126.84 MB/s** | — | **7.3×** (Py vs `encode`) |
+| **`o200k_base`** | `encode_batch (16 docs)` | **379.41 MB/s** (`118.65 M tok/s`) | **124.10 MB/s** | 49.71 MB/s | **7.6×** (Py: **2.5×**) |
+| **`o200k_base`** | `decode` / `decode_bytes` | **682.92** / **1096.29 MB/s** | **195.69** / **440.04 MB/s** | 150.66 MB/s | **4.5×** / **7.3×** (Py: **1.3×**) |
 
 Reproduce directly on your machine:
 ```bash
@@ -59,13 +60,13 @@ pixi run python3 benchmarks/bench_compare.py
 ## Architecture
 
 <p align="center">
-  <img src="docs/assets/architecture.svg" alt="ZeroTok v0.4 Architecture Pipeline" width="100%" />
+  <img src="docs/assets/architecture.svg" alt="ZeroTok v0.4.2 Architecture Pipeline" width="100%" />
 </p>
 
-- **Flat Byte Arena + Open-Addressed Hash Tables (`Vocab`)**: Contiguous `List[UInt8]` arena, `FNV-1a + SplitMix64` open-addressed token lookup, `256`-entry single-byte LUT, and open-addressed `(left_id, right_id) -> (rank, result_id)` merge table for HuggingFace `tokenizer.json`.
-- **Deterministic Regex-Free SIMD Pre-Tokenizers**: `CL100K` / `LLAMA3`, `O200K`, `GPT2` (`r50k_base` / `p50k_base`), and `QWEN2` modes emitting zero-copy `ChunkSpan(start, end)` bounds.
-- **Hybrid BPE + Direct-Mapped `ChunkCache`**: O(1) vocab fast-path, generation-resettable direct-mapped chunk cache, in-place linear scan for `<= 64` bytes, and doubly linked list + binary min-heap (`O(n log n)`) for `> 64` bytes.
-- **UTF-8 Boundary-Safe `StreamingDecoder`**: Buffers trailing 1–3 incomplete UTF-8 continuation bytes across token boundaries and emits replacement `U+FFFD` immediately on invalid bytes without stalling.
+- **Flat Byte Arena + Compact Open-Addressed Tables (`Vocab`)**: Contiguous `List[UInt8]` arena, cache-aligned 16-byte `VocabSlot` hash entries (`SplitMix64` packed keys `<= 8B`), `256`-entry 1-byte LUT + `64 KB` 2-byte ASCII pair LUT, and open-addressed `(left_id, right_id) -> (rank, result_id)` merge table for HuggingFace `tokenizer.json`.
+- **Deterministic Regex-Free SIMD Pre-Tokenizers**: `CL100K` / `LLAMA3`, `O200K`, `GPT2` (`r50k_base` / `p50k_base`), and `QWEN2` modes emitting zero-copy `ChunkSpan(start, end)` bounds via SIMD ASCII fast-paths.
+- **Hybrid BPE + AoS `ChunkCache`**: O(1) vocab fast-path, generation-resettable AoS `CacheSlot` chunk cache (with `Int32` overflow protection), stack-allocated linear scan (`<= 120` bytes) and `scratch` fallback, plus doubly linked list + binary min-heap (`O(n log n)`) for longer chunks.
+- **Fast Decoding, Streaming & Thread-Safe Python Bindings**: Two-pass 8-byte word-copy `decode_bytes`, SIMD ASCII fast-path `decode`, UTF-8 boundary-safe `StreamingDecoder`, and GIL-released CPython extension (`PyLong` small-int cache + per-thread fallback buffers on concurrent access).
 
 ---
 
@@ -126,7 +127,7 @@ Install a self-contained wheel (no Mojo or Pixi installation required):
 pip install zerotok
 
 # Or install a prebuilt wheel directly from GitHub Releases
-pip install https://github.com/irfandemir00/ZeroTok/releases/download/v0.4.1/zerotok-0.4.1-py3-none-manylinux_2_35_x86_64.whl
+pip install https://github.com/irfandemir00/ZeroTok/releases/download/v0.4.2/zerotok-0.4.2-py3-none-manylinux_2_35_x86_64.whl
 
 # Or build a self-contained wheel locally with Pixi + Mojo
 pixi run build-wheel && pip install dist/zerotok-*.whl
@@ -165,7 +166,7 @@ hf_enc = zerotok.from_hf_json("tests/fixtures/mini_hf_tokenizer.json")
 ```text
 ZeroTok/
 ├── pixi.toml                              # Pixi workspace, c-compiler, and tasks
-├── pyproject.toml                         # Python package metadata (v0.4.0)
+├── pyproject.toml                         # Python package metadata (v0.4.2)
 ├── setup.py                               # Binary py3-none-<platform> wheel shim
 ├── .github/workflows/
 │   ├── ci.yml                             # Linux & macOS CI (Mojo + Python tests, bench, pkg)
@@ -174,18 +175,26 @@ ZeroTok/
 │   ├── benchmark_chart.svg                # Real-world 1 MB throughput chart
 │   └── architecture.svg                   # Pure Mojo zero-copy pipeline diagram
 ├── src/
-│   ├── zerotok_py.mojo                    # Native Python C-API extension (_zerotok.so)
+│   ├── zerotok_py.mojo                    # Native Python C-API extension entrypoint (_zerotok.so)
+│   ├── zerotok_py_ffi.mojo                # CPython FFI marshaling & PyLong cache helpers
+│   ├── zerotok_py_tokenizer.mojo          # PyTokenizer wrapper & GIL-safe concurrent dispatch
+│   ├── zerotok_py_streaming.mojo          # PyStreamingDecoder wrapper
 │   └── zerotok/
 │       ├── __init__.mojo                  # Public Mojo API re-exports
 │       ├── base64.mojo                    # SIMD-validated pure Mojo Base64 decoder
-│       ├── vocab.mojo                     # Flat byte arena, open-addressed vocab & explicit merge tables
-│       ├── pretokenizer.mojo              # SIMD CL100K/LLAMA3, O200K, GPT2, QWEN2 pre-tokenizers
-│       ├── bpe.mojo                       # Hybrid BPE engine + ChunkCache + explicit HF merges
-│       ├── streaming.mojo                 # UTF-8 boundary-safe StreamingDecoder
 │       ├── registry.mojo                  # Pretrained encoding registry & ~/.cache/zerotok auto-cache
-│       ├── hf_json.mojo                   # Pure Mojo HuggingFace tokenizer.json (ByteLevel BPE) loader
-│       └── tokenizer.mojo                 # Tokenizer, EncodeContext, TokenOffset, parallel batch APIs
-├── python/zerotok/__init__.py             # Pythonic tiktoken-compatible wrapper
+│       ├── streaming.mojo                 # UTF-8 boundary-safe StreamingDecoder
+│       ├── common/                        # SIMD byte helpers, hashing, UTF-8 codepoint codecs
+│       ├── vocab/                         # Flat byte arena, 16B VocabSlot, 2B LUT, .tiktoken loader
+│       ├── pretokenizer/                  # SIMD CL100K/LLAMA3, O200K, GPT2, QWEN2 pre-tokenizers
+│       ├── bpe/                           # Hybrid stack/heap BPE engine, AoS ChunkCache, explicit merges
+│       ├── hf_json/                       # Pure Mojo HuggingFace tokenizer.json (ByteLevel BPE) loader
+│       └── tokenizer/                     # Tokenizer, EncodeContext, special presets, 2-pass decoder
+├── python/zerotok/
+│   ├── __init__.py                        # Public Python API & version metadata
+│   ├── encoding.py                        # Encoding wrapper (tiktoken-compatible API)
+│   ├── loaders.py                         # get_encoding, encoding_for_model, from_tiktoken_file, from_hf_json
+│   └── streaming.py                       # StreamingDecoder Python wrapper
 ├── tests/
 │   ├── fixtures/
 │   │   ├── mini.tiktoken                  # Offline .tiktoken test fixture

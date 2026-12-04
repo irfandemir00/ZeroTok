@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """Pure Mojo Base64 decoder with SIMD ASCII validation and zero-copy Span input."""
 
 from std.collections import List

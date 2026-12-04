@@ -1,3 +1,5 @@
+# SPDX-License-Identifier: Apache-2.0
+# Copyright (c) 2026 irfandemir / ZeroTok. All rights reserved.
 """ZeroTok — 100% pure Mojo, SIMD-accelerated BPE tokenizer with native Python bindings."""
 
 from __future__ import annotations
@@ -12,7 +14,7 @@ from .loaders import (
 )
 from .streaming import StreamingDecoder
 
-__version__ = "0.4.1"
+__version__ = "0.4.2"
 
 __all__ = [
     "Encoding",
